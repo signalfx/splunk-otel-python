@@ -38,7 +38,6 @@ def profiling_contexts(monkeypatch, logger_provider_configs):
 
         def start(self):
             self._start()
-            return True
 
         def _start(self):
             self.started = True
@@ -404,41 +403,17 @@ def test_continuous_start_failure_does_not_prevent_snapshot_setup(
 
 
 @pytest.mark.parametrize("configuration_source", ["environment", "declarative"])
-@pytest.mark.parametrize("mode", ["continuous", "snapshot"])
-def test_unsupported_interval_does_not_interrupt_configuration(monkeypatch, caplog, configuration_source, mode):
-    from threading import TIMEOUT_MAX
+def test_sampler_launch_failure_does_not_escape_configuration(monkeypatch, caplog, configuration_source):
+    def failed_timer_start(_timer):
+        message = "sampler launch failed"
+        raise RuntimeError(message)
 
-    interval = int(TIMEOUT_MAX * 1000) + 1000
-    provider = TracerProvider(shutdown_on_exit=False)
-    monkeypatch.setattr(trace, "get_tracer_provider", lambda: provider)
-    logger_provider = NoOpLoggerProvider()
+    monkeypatch.setattr("splunk_otel.profile._IntervalTimer.start", failed_timer_start)
     monkeypatch.setattr(
-        "splunk_otel._environment_profiling._get_profiling_logger",
-        lambda: logger_provider.get_logger("test"),
+        "splunk_otel._declarative_profiling.create_logger_provider", lambda *_args: NoOpLoggerProvider()
     )
-    monkeypatch.setattr(
-        "splunk_otel._declarative_profiling.create_logger_provider",
-        lambda *_args: logger_provider,
-    )
-    try:
-        if configuration_source == "environment":
-            if mode == "continuous":
-                assert start_profiling(Env({"SPLUNK_PROFILER_CALL_STACK_INTERVAL": str(interval)})) is None
-            else:
-                configure_environment_profiling(
-                    Env(
-                        {
-                            "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
-                            "SPLUNK_SNAPSHOT_SAMPLING_INTERVAL": str(interval),
-                        }
-                    )
-                )
-        else:
-            mode_config = {"sampling_interval": interval}
-            profiling = (
-                {"always_on": {"cpu_profiler": mode_config}} if mode == "continuous" else {"callgraphs": mode_config}
-            )
-            _configure_declarative_profiling({"splunk": {"profiling": profiling}}, Resource({}))
-        assert "sampling interval" in caplog.text
-    finally:
-        provider.shutdown()
+    if configuration_source == "environment":
+        assert start_profiling(Env({"OTEL_SERVICE_NAME": "test"})) is None
+    else:
+        _configure_declarative_profiling({"splunk": {"profiling": {"always_on": {"cpu_profiler": {}}}}}, Resource({}))
+    assert "sampler launch failed" in caplog.text

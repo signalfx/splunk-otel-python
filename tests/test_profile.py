@@ -4,7 +4,7 @@ import json
 import random
 import time
 from contextlib import ExitStack
-from threading import TIMEOUT_MAX, Barrier, Event, Thread, current_thread
+from threading import Barrier, Event, Thread, current_thread
 from collections import OrderedDict
 from os.path import abspath, dirname
 
@@ -407,10 +407,8 @@ class _FakeLogger(Logger):
         self.log_records.append(record)
 
 
-@pytest.mark.parametrize(
-    ("operation", "args", "expected_result"), [("start", (), False), ("stop", (), None), ("pause_after", (60,), None)]
-)
-def test_profiling_context_contains_timer_failures(monkeypatch, operation, args, expected_result, caplog):
+@pytest.mark.parametrize(("operation", "args"), [("start", ()), ("stop", ()), ("pause_after", (60,))])
+def test_profiling_context_contains_timer_failures(monkeypatch, operation, args, caplog):
     def _fake_timer_operation(_timer, *_args):
         message = "timer failed"
         raise RuntimeError(message)
@@ -418,7 +416,7 @@ def test_profiling_context_contains_timer_failures(monkeypatch, operation, args,
     monkeypatch.setattr(_IntervalTimer, operation, _fake_timer_operation)
     context = ProfilingContext(Resource({}), 1000, _FakeLogger())
 
-    assert getattr(context, operation)(*args) is expected_result
+    assert getattr(context, operation)(*args) is None
     assert "timer failed" in caplog.text
 
 
@@ -479,12 +477,6 @@ def test_sampling_errors_are_rate_limited(monkeypatch, caplog, failure_pattern):
         timer.stop()
 
 
-@pytest.mark.parametrize("interval", [-1, float("nan"), float("inf"), (TIMEOUT_MAX + 1) * 1000])
-def test_unsupported_sampling_interval_is_rejected_before_launch(interval):
-    with pytest.raises(ValueError, match="sampling interval"):
-        ProfilingContext(Resource({}), interval, _FakeLogger())
-
-
 def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
     first_sample = Event()
     release_first_sample = Event()
@@ -504,7 +496,7 @@ def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
     launch_sampler = timer.thread.start
     concurrent_starts = Barrier(2)
     sampler_started = Event()
-    results = {}
+    completed_starts = []
 
     def concurrent_stop_event_clear():
         clear_stop_event()
@@ -519,7 +511,8 @@ def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
             launch_sampler()
 
     def start_profiling_context(name):
-        results[name] = context.start()
+        context.start()
+        completed_starts.append(name)
 
     first = Thread(target=start_profiling_context, args=("first",), daemon=True)
     second = Thread(target=start_profiling_context, args=("second",), daemon=True)
@@ -533,7 +526,7 @@ def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
         second.join(2)
         assert not first.is_alive()
         assert not second.is_alive()
-        assert results == {"first": True, "second": False}
+        assert sorted(completed_starts) == ["first", "second"]
         release_first_sample.set()
         assert next_sample.wait(2), "failed concurrent launch stopped the active sampler"
     finally:

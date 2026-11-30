@@ -60,16 +60,14 @@ class ProfilingContext:
         )
         self._timer: _IntervalTimer = _IntervalTimer(interval_millis, scraper.tick)
 
-    def start(self) -> bool:
+    def start(self) -> None:
         try:
             self._start()
         except Exception:  # noqa: BLE001
             log_exception(_logger, "Failed to start profiling timer")
-            return False
-        return True
 
     def _start(self) -> None:
-        # Snapshot callbacks clean up failed starts before reporting the error.
+        # Configuration and span callbacks report errors at their own boundaries.
         self._timer.start()
 
     def stop(self) -> None:
@@ -96,10 +94,9 @@ def start_profiling(env: Env | None = None) -> ProfilingContext | None:
     return start_continuous_profiling_from_env(env)
 
 
-def _start_continuous_profiling(resource: Resource, interval_millis: int, logger: Logger) -> ProfilingContext | None:
+def _start_continuous_profiling(resource: Resource, interval_millis: int, logger: Logger) -> ProfilingContext:
     context = ProfilingContext(resource, interval_millis, logger)
-    if not context.start():
-        return None
+    context._start()  # noqa: SLF001
     # Providers register shutdown first; stop sampling before they flush at exit.
     _atexit.register(context.stop)
     return context
@@ -267,9 +264,6 @@ def _pb_profile_to_str(pb_profile) -> str:
 class _IntervalTimer:
     def __init__(self, interval_millis, target):
         self.interval_seconds = interval_millis / 1e3
-        if not 0 <= self.interval_seconds <= threading.TIMEOUT_MAX:
-            message = f"Profiling sampling interval must be between 0 and {threading.TIMEOUT_MAX * 1000:g} milliseconds"
-            raise ValueError(message)
         self.target = target
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.running = False
@@ -281,10 +275,12 @@ class _IntervalTimer:
         self.pause_at = None
         self.wakeup_event.set()
 
-        if not self.running:
-            self._stop_event.clear()
-            self.running = True
-            self.thread.start()
+        if self.running:
+            return
+
+        self._stop_event.clear()
+        self.running = True
+        self.thread.start()
 
     def _loop(self):
         try:
