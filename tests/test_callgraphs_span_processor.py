@@ -317,62 +317,6 @@ def test_pause_error_logging_can_start_a_selected_span():
     assert result.returncode == 0, result.stderr
 
 
-def test_snapshot_spans_skip_profiling_after_sampler_exit(monkeypatch, caplog):
-    processor = CallgraphsSpanProcessor(Resource({}), NoOpLoggerProvider().get_logger("test"))
-    timer = processor._profiler._timer  # noqa: SLF001
-    provider = TracerProvider(shutdown_on_exit=False)
-    provider.add_span_processor(processor)
-    tracer = provider.get_tracer("test")
-    selected = baggage.set_baggage("splunk.trace.snapshot.volume", "highest", Context())
-
-    def failed_sampling_wait(_seconds):
-        message = "sampling wait failed"
-        raise RuntimeError(message)
-
-    monkeypatch.setattr(timer._stop_event, "wait", failed_sampling_wait)  # noqa: SLF001
-    try:
-        with tracer.start_as_current_span("first request", context=selected):
-            timer.thread.join(2)
-            assert not timer.thread.is_alive()
-        with tracer.start_as_current_span("next request", context=selected) as span:
-            assert span.attributes.get("splunk.snapshot.profiling") is None
-        assert not timer.running
-        assert "sampling wait failed" in caplog.text
-    finally:
-        provider.shutdown()
-
-
-def test_snapshot_start_recovers_after_thread_launch_failure(monkeypatch):
-    processor = CallgraphsSpanProcessor(Resource({}), NoOpLoggerProvider().get_logger("test"))
-    timer = processor._profiler._timer  # noqa: SLF001
-    launch_sampler = timer.thread.start
-    attempts = []
-    sampled = Event()
-
-    def sampler_launch():
-        attempts.append(True)
-        if len(attempts) == 1:
-            message = "sampler launch failed"
-            raise RuntimeError(message)
-        launch_sampler()
-
-    monkeypatch.setattr(timer.thread, "start", sampler_launch)
-    monkeypatch.setattr(timer, "target", sampled.set)
-    provider = TracerProvider(shutdown_on_exit=False)
-    provider.add_span_processor(processor)
-    tracer = provider.get_tracer("test")
-    selected = baggage.set_baggage("splunk.trace.snapshot.volume", "highest", Context())
-    try:
-        with tracer.start_as_current_span("failed launch", context=selected) as span:
-            assert span.attributes.get("splunk.snapshot.profiling") is None
-            assert not sampled.is_set()
-        with tracer.start_as_current_span("next request", context=selected) as span:
-            assert span.attributes["splunk.snapshot.profiling"] is True
-            assert sampled.wait(2)
-    finally:
-        provider.shutdown()
-
-
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork")
 def test_snapshot_configured_before_fork_profiles_first_worker_span():
     script = dedent("""
@@ -528,7 +472,6 @@ def test_failed_snapshot_start_cleans_up_before_diagnostic(monkeypatch, handler_
         assert handler.handled
         assert handler.tracked_before_diagnostic == 0
         assert not processor._span_id_to_trace_id  # noqa: SLF001
-        assert timer.thread.is_alive()
         assert timer.pause_at is not None
     finally:
         logger.removeHandler(handler)

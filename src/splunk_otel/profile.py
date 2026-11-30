@@ -284,19 +284,13 @@ class _IntervalTimer:
         if not self.running:
             self._stop_event.clear()
             self.running = True
-            try:
-                self.thread.start()
-            except Exception:
-                self.running = False
-                raise
+            self.thread.start()
 
     def _loop(self):
         try:
             self._sample_until_stopped()
         except Exception:  # noqa: BLE001
             log_exception(_logger, "Profiling timer stopped unexpectedly")
-        finally:
-            self.running = False
 
     def _sample_until_stopped(self) -> None:
         last_error_log_at = None

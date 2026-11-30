@@ -4,7 +4,7 @@ import json
 import random
 import time
 from contextlib import ExitStack
-from threading import TIMEOUT_MAX, Event, Thread
+from threading import TIMEOUT_MAX, Barrier, Event, Thread, current_thread
 from collections import OrderedDict
 from os.path import abspath, dirname
 
@@ -483,3 +483,82 @@ def test_sampling_errors_are_rate_limited(monkeypatch, caplog, failure_pattern):
 def test_unsupported_sampling_interval_is_rejected_before_launch(interval):
     with pytest.raises(ValueError, match="sampling interval"):
         ProfilingContext(Resource({}), interval, _FakeLogger())
+
+
+def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
+    first_sample = Event()
+    release_first_sample = Event()
+    next_sample = Event()
+
+    class ProfilingLogger:
+        def emit(self, record):
+            if not first_sample.is_set():
+                first_sample.set()
+                release_first_sample.wait(5)
+            else:
+                next_sample.set()
+
+    context = ProfilingContext(Resource({}), 1, ProfilingLogger())
+    timer = context._timer  # noqa: SLF001
+    clear_stop_event = timer._stop_event.clear  # noqa: SLF001
+    launch_sampler = timer.thread.start
+    concurrent_starts = Barrier(2)
+    sampler_started = Event()
+    results = {}
+
+    def concurrent_stop_event_clear():
+        clear_stop_event()
+        concurrent_starts.wait(3)
+
+    def sampler_launch():
+        if current_thread() is first:
+            launch_sampler()
+            sampler_started.set()
+        else:
+            assert sampler_started.wait(2)
+            launch_sampler()
+
+    def start_profiling_context(name):
+        results[name] = context.start()
+
+    first = Thread(target=start_profiling_context, args=("first",), daemon=True)
+    second = Thread(target=start_profiling_context, args=("second",), daemon=True)
+    monkeypatch.setattr(timer._stop_event, "clear", concurrent_stop_event_clear)  # noqa: SLF001
+    monkeypatch.setattr(timer.thread, "start", sampler_launch)
+    try:
+        first.start()
+        second.start()
+        assert first_sample.wait(2)
+        first.join(2)
+        second.join(2)
+        assert not first.is_alive()
+        assert not second.is_alive()
+        assert results == {"first": True, "second": False}
+        release_first_sample.set()
+        assert next_sample.wait(2), "failed concurrent launch stopped the active sampler"
+    finally:
+        concurrent_starts.abort()
+        release_first_sample.set()
+        for starter in (first, second):
+            if starter.ident is not None:
+                starter.join(2)
+        context.stop()
+
+
+def test_sampling_wait_failure_is_logged(monkeypatch, caplog):
+    context = ProfilingContext(Resource({}), 1, _FakeLogger())
+    timer = context._timer  # noqa: SLF001
+
+    def failed_sampling_wait(_seconds):
+        message = "sampling wait failed"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(timer._stop_event, "wait", failed_sampling_wait)  # noqa: SLF001
+    try:
+        context.start()
+        timer.thread.join(2)
+        assert not timer.thread.is_alive()
+        assert "Profiling timer stopped unexpectedly" in caplog.text
+        assert "sampling wait failed" in caplog.text
+    finally:
+        context.stop()
