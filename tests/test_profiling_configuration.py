@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -9,6 +10,7 @@ from opentelemetry.configuration import ConfigurationError
 from opentelemetry.sdk.resources import Resource
 
 from splunk_otel.env import Env
+from splunk_otel import profile
 from splunk_otel.profile import start_profiling
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel.propagator import CallgraphsPropagator
@@ -33,6 +35,7 @@ def profiling_contexts(monkeypatch, logger_provider_configs):
             self.logger = logger
             self.instrumentation_source = instrumentation_source
             self.started = False
+            self._timer = SimpleNamespace(start=self.start, pause_after=self.pause_after)
             contexts.append(self)
 
         def start(self):
@@ -357,3 +360,59 @@ def test_environment_startup_only_starts_continuous_profiling_when_enabled(profi
         (context,) = profiling_contexts
         assert context.started
         assert context.interval_millis == 250
+
+
+def test_public_start_returns_none_when_resource_setup_fails(monkeypatch, caplog):
+    def _fake_profiling_resource(_service_name):
+        message = "resource setup failed"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("splunk_otel._environment_profiling._mk_resource", _fake_profiling_resource)
+
+    assert start_profiling() is None
+    assert "resource setup failed" in caplog.text
+
+
+@pytest.mark.parametrize("configuration_source", ["environment", "declarative"])
+@pytest.mark.usefixtures("tracer_provider")
+def test_continuous_start_failure_does_not_prevent_snapshot_setup(
+    monkeypatch, profiling_contexts, configuration_source
+):
+    profiling_context_type = profile.ProfilingContext
+
+    def _fake_profiling_context(*args, **kwargs):
+        if kwargs.get("instrumentation_source", "continuous") == "continuous":
+            message = "continuous profiling failed"
+            raise RuntimeError(message)
+        return profiling_context_type(*args, **kwargs)
+
+    monkeypatch.setattr("splunk_otel.profile.ProfilingContext", _fake_profiling_context)
+    monkeypatch.setattr("splunk_otel.callgraphs.span_processor.ProfilingContext", _fake_profiling_context)
+
+    if configuration_source == "environment":
+        configure_environment_profiling(
+            Env({"SPLUNK_PROFILER_ENABLED": "true", "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true"})
+        )
+    else:
+        _configure_declarative_profiling(
+            {"splunk": {"profiling": {"always_on": {"cpu_profiler": {}}, "callgraphs": {}}}}, Resource({})
+        )
+
+    assert len(profiling_contexts) == 1
+
+
+@pytest.mark.parametrize("configuration_source", ["environment", "declarative"])
+def test_sampler_launch_failure_does_not_escape_configuration(monkeypatch, caplog, configuration_source):
+    def failed_timer_start(_timer):
+        message = "sampler launch failed"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("splunk_otel.profile._IntervalTimer.start", failed_timer_start)
+    monkeypatch.setattr(
+        "splunk_otel._declarative_profiling.create_logger_provider", lambda *_args: NoOpLoggerProvider()
+    )
+    if configuration_source == "environment":
+        assert start_profiling(Env({"OTEL_SERVICE_NAME": "test"})) is None
+    else:
+        _configure_declarative_profiling({"splunk": {"profiling": {"always_on": {"cpu_profiler": {}}}}}, Resource({}))
+    assert "sampler launch failed" in caplog.text

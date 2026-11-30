@@ -4,7 +4,7 @@ import json
 import random
 import time
 from contextlib import ExitStack
-from threading import Event, Thread
+from threading import Barrier, Event, Thread, current_thread
 from collections import OrderedDict
 from os.path import abspath, dirname
 
@@ -26,6 +26,7 @@ from opentelemetry.trace import (
 )
 from splunk_otel import profile_pb2
 from splunk_otel.profile import (
+    ProfilingContext,
     _get_line,
     _IntervalTimer,
     _pb_profile_to_str,
@@ -404,3 +405,153 @@ class _FakeLogger(Logger):
 
     def emit(self, record) -> None:
         self.log_records.append(record)
+
+
+@pytest.mark.parametrize(("operation", "args"), [("start", ()), ("stop", ()), ("pause_after", (60,))])
+def test_profiling_context_contains_timer_failures(monkeypatch, operation, args, caplog):
+    def _fake_timer_operation(_timer, *_args):
+        message = "timer failed"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(_IntervalTimer, operation, _fake_timer_operation)
+    context = ProfilingContext(Resource({}), 1000, _FakeLogger())
+
+    assert getattr(context, operation)(*args) is None
+    assert "timer failed" in caplog.text
+
+
+@pytest.mark.usefixtures("failed_profiler_diagnostics")
+def test_sampling_continues_when_error_logging_fails(caplog):
+    sampled = Event()
+    attempts = []
+
+    def _fake_profile_sample():
+        attempts.append(True)
+        if len(attempts) == 1:
+            message = "sample failed"
+            raise RuntimeError(message)
+        sampled.set()
+
+    timer = _IntervalTimer(1, _fake_profile_sample)
+    timer.start()
+    try:
+        assert sampled.wait(timeout=2)
+        assert "Failed to collect profiling sample" in caplog.text
+    finally:
+        timer.stop()
+
+
+@pytest.mark.parametrize("failure_pattern", ["persistent", "intermittent"])
+def test_sampling_errors_are_rate_limited(monkeypatch, caplog, failure_pattern):
+    from types import SimpleNamespace
+
+    sample_times = iter([100.0] * 25 + [159.99] + [160.0] * 25 + [220.0] * 2)
+    now = next(sample_times)
+    attempts = []
+
+    def profile_sample():
+        attempts.append(now)
+        if failure_pattern == "persistent" or len(attempts) % 2:
+            message = "profiling exporter failed"
+            raise RuntimeError(message)
+
+    timer = _IntervalTimer(10, profile_sample)
+
+    def sampling_wait(_seconds):
+        nonlocal now
+        now = next(sample_times, None)
+        if now is None:
+            timer.running = False
+
+    monkeypatch.setattr("splunk_otel.profile.time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(timer._stop_event, "wait", sampling_wait)  # noqa: SLF001
+    try:
+        timer.start()
+        timer.thread.join(2)
+        assert not timer.thread.is_alive()
+        assert len(attempts) == 53
+        errors = [record for record in caplog.records if record.message == "Failed to collect profiling sample"]
+        assert len(errors) == 3
+        assert all(record.exc_info for record in errors)
+    finally:
+        timer.stop()
+
+
+def test_failed_concurrent_start_does_not_stop_sampling(monkeypatch):
+    first_sample = Event()
+    release_first_sample = Event()
+    next_sample = Event()
+
+    class ProfilingLogger:
+        def emit(self, record):
+            if not first_sample.is_set():
+                first_sample.set()
+                release_first_sample.wait(5)
+            else:
+                next_sample.set()
+
+    context = ProfilingContext(Resource({}), 1, ProfilingLogger())
+    timer = context._timer  # noqa: SLF001
+    clear_stop_event = timer._stop_event.clear  # noqa: SLF001
+    launch_sampler = timer.thread.start
+    concurrent_starts = Barrier(2)
+    sampler_started = Event()
+    completed_starts = []
+
+    def concurrent_stop_event_clear():
+        clear_stop_event()
+        concurrent_starts.wait(3)
+
+    def sampler_launch():
+        if current_thread() is first:
+            launch_sampler()
+            sampler_started.set()
+        else:
+            assert sampler_started.wait(2)
+            launch_sampler()
+
+    def start_profiling_context(name):
+        context.start()
+        completed_starts.append(name)
+
+    first = Thread(target=start_profiling_context, args=("first",), daemon=True)
+    second = Thread(target=start_profiling_context, args=("second",), daemon=True)
+    monkeypatch.setattr(timer._stop_event, "clear", concurrent_stop_event_clear)  # noqa: SLF001
+    monkeypatch.setattr(timer.thread, "start", sampler_launch)
+    try:
+        first.start()
+        second.start()
+        assert first_sample.wait(2)
+        first.join(2)
+        second.join(2)
+        assert not first.is_alive()
+        assert not second.is_alive()
+        assert sorted(completed_starts) == ["first", "second"]
+        release_first_sample.set()
+        assert next_sample.wait(2), "failed concurrent launch stopped the active sampler"
+    finally:
+        concurrent_starts.abort()
+        release_first_sample.set()
+        for starter in (first, second):
+            if starter.ident is not None:
+                starter.join(2)
+        context.stop()
+
+
+def test_sampling_wait_failure_is_logged(monkeypatch, caplog):
+    context = ProfilingContext(Resource({}), 1, _FakeLogger())
+    timer = context._timer  # noqa: SLF001
+
+    def failed_sampling_wait(_seconds):
+        message = "sampling wait failed"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(timer._stop_event, "wait", failed_sampling_wait)  # noqa: SLF001
+    try:
+        context.start()
+        timer.thread.join(2)
+        assert not timer.thread.is_alive()
+        assert "Profiling timer stopped unexpectedly" in caplog.text
+        assert "sampling wait failed" in caplog.text
+    finally:
+        context.stop()
