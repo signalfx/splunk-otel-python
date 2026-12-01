@@ -58,6 +58,13 @@ Cloud instead, set `SPLUNK_REALM` and `SPLUNK_ACCESS_TOKEN` before starting your
 application. `SPLUNK_REALM` configures direct ingest endpoints for traces and
 metrics.
 
+### Oracle Database instrumentation
+
+When you run `opentelemetry-instrument` with `oracledb` 26.1 or later, the
+Splunk distribution starts Oracle's built-in OpenTelemetry plugin. See
+[Oracle Database instrumentation](docs/oracledb.md) for configuration and
+programmatic setup.
+
 ### Experimental PostgreSQL trace correlation
 
 Set `SPLUNK_DB_TRACE_CONTEXT_PROPAGATION_ENABLED=true` to link PostgreSQL

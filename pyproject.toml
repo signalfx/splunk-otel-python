@@ -56,6 +56,9 @@ configurator = "splunk_otel.configurator:SplunkConfigurator"
 [project.entry-points.opentelemetry_distro]
 splunk_distro = "splunk_otel.distro:SplunkDistro"
 
+[project.entry-points.opentelemetry_instrumentor]
+oracledb = "splunk_otel.oracledb:OracleDBInstrumentor"
+
 [project.entry-points._opentelemetry_opamp]
 post_sdk_init_function = "splunk_otel.opamp:start_opamp"
 
