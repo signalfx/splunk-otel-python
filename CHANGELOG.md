@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Activate the built-in OpenTelemetry plugin at startup for `oracledb` 26.1 and later.
+
 ## 2.14.0 - 2026-11-16
 - Upgrade OpenTelemetry dependencies to [1.45.2](https://github.com/open-telemetry/opentelemetry-python/releases/tag/v1.45.2) / [0.66b2](https://github.com/open-telemetry/opentelemetry-python-contrib/releases/tag/v0.66b2)
 - Upgrade the OpAMP client to 0.6b0
