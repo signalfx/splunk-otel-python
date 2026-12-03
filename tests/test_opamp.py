@@ -26,6 +26,7 @@ from opentelemetry.sdk.environment_variables import (
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.util._importlib_metadata import entry_points
 
+from splunk_otel._environment_profiling import EnvironmentProfilingSettings
 from splunk_otel.env import (
     Env,
     SPLUNK_OPAMP_ENABLED,
@@ -325,6 +326,18 @@ def test_effective_config_report_uses_configured_splunk_values():
 
     assert report[SPLUNK_PROFILER_ENABLED] == "true"
     assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == "500"
+    assert report[SPLUNK_SNAPSHOT_PROFILER_ENABLED] == "true"
+    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "25"
+
+
+def test_effective_config_report_uses_applied_profiling_settings():
+    env = Env({SPLUNK_PROFILER_ENABLED: "true", SPLUNK_PROFILER_CALL_STACK_INTERVAL: "750"})
+    profiling = EnvironmentProfilingSettings(snapshot_interval_millis=25)
+
+    report = parse_properties(build_effective_config_report(env, profiling))
+
+    assert report[SPLUNK_PROFILER_ENABLED] == "false"
+    assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == "1000"
     assert report[SPLUNK_SNAPSHOT_PROFILER_ENABLED] == "true"
     assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "25"
 

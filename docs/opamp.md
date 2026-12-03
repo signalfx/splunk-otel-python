@@ -10,6 +10,11 @@ When `OTEL_CONFIG_FILE` is set, OpAMP does not report the declarative file as
 effective configuration. OpAMP continues to report settings derived from
 environment variables.
 
+With Splunk's environment configuration, the first report marks continuous
+profiling as enabled once its sampler starts and snapshot profiling as enabled
+once its span processor attaches. The report uses the interval from successful
+setup, or the default interval if setup did not succeed.
+
 ## Default connection
 
 ```text

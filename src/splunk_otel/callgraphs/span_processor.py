@@ -22,13 +22,13 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
 
 from splunk_otel._logging import log_exception
+from splunk_otel.env import DEFAULT_SNAPSHOT_INTERVAL_MILLIS
 from splunk_otel.profile import ProfilingContext
 from splunk_otel.propagator import _SPLUNK_TRACE_SNAPSHOT_VOLUME
 
 if TYPE_CHECKING:
     from opentelemetry.trace import SpanContext
 
-_DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS = 10
 _logger = logging.getLogger(__name__)
 
 
@@ -45,7 +45,7 @@ class CallgraphsSpanProcessor(SpanProcessor):
         self,
         resource: Resource,
         logger: Logger,
-        sampling_interval: int = _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS,
+        sampling_interval: int = DEFAULT_SNAPSHOT_INTERVAL_MILLIS,
     ):
         self._span_id_to_trace_id: dict[int, int] = {}
         self._lock = threading.Lock()

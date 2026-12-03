@@ -94,6 +94,66 @@ def test_invalid_file_fails_configuration(tmp_path):
         _configure_declarative_sdk(str(config_file))
 
 
+@pytest.mark.parametrize("configurator_name", ["splunk", "sdk"])
+def test_opamp_uses_sdk_resource_with_a_preinstalled_tracer_provider(configurator_name):
+    script = dedent("""
+        import sys
+        from opentelemetry import trace
+        from opentelemetry.sdk._configuration import _OTelSDKConfigurator
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from splunk_otel import opamp
+        from splunk_otel.configurator import SplunkConfigurator
+
+        provider = TracerProvider(
+            resource=Resource({"service.name": "preinstalled", "service.instance.id": "old-instance"}),
+            shutdown_on_exit=False,
+        )
+        trace.set_tracer_provider(provider)
+        resources = []
+        reports = []
+
+        def capture_client(_endpoint, attributes):
+            resources.append(dict(attributes))
+            return object()
+
+        opamp._build_client = capture_client
+        opamp._start_agent = lambda _interval, report, _client: reports.append(dict(
+            line.split("=", 1) for line in report.splitlines()
+        ))
+        use_splunk = sys.argv[1] == "splunk"
+        configurator = SplunkConfigurator() if use_splunk else _OTelSDKConfigurator()
+        configurator.configure(resource_attributes={"service.name": "configured", "service.instance.id": "new-instance"})
+
+        assert trace.get_tracer_provider() is provider
+        (attributes,) = resources
+        assert attributes["service.name"] == "configured"
+        assert attributes["service.instance.id"] == "new-instance"
+        (report,) = reports
+        assert report["SPLUNK_PROFILER_ENABLED"] == ("false" if use_splunk else "true")
+    """)
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_LOGS_EXPORTER="none",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
+        SPLUNK_OPAMP_ENABLED="true",
+        SPLUNK_PROFILER_ENABLED="true",
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL=str(10**400),
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, configurator_name],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("existing_provider", ["none", "sdk", "noop"])
 def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provider):
     config_file = tmp_path / "callgraphs.yaml"

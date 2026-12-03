@@ -26,6 +26,7 @@ from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import SPLUNK_TRACE_RESPONSE_HEADER_ENABLED, Env
+from splunk_otel.opamp import defer_opamp_start, start_opamp
 from splunk_otel.propagator import ServerTimingResponsePropagator
 from splunk_otel.runtime import (
     _SERVER_TIMING_DEFAULT_ENABLED,
@@ -52,8 +53,12 @@ class SplunkConfigurator(_OTelSDKConfigurator):
                 return
             server_timing_enabled = _declarative_server_timing_enabled(config)
         else:
-            # use the env var configuration logic from the upstream configurator
-            super()._configure(**kwargs)
+            # The SDK hook runs before the distro configures profiling.
+            with defer_opamp_start() as opamp_startup:
+                super()._configure(**kwargs)
+            profiling = configure_environment_profiling(env)
+            if opamp_startup.resource is not None:
+                start_opamp(opamp_startup.resource, env=env, profiling=profiling)
             server_timing_enabled = env.is_true(
                 SPLUNK_TRACE_RESPONSE_HEADER_ENABLED,
                 str(_SERVER_TIMING_DEFAULT_ENABLED),
@@ -63,10 +68,9 @@ class SplunkConfigurator(_OTelSDKConfigurator):
             set_global_response_propagator(ServerTimingResponsePropagator())
         configure_logging_instrumentation(env)
 
-        # Environment settings do not control profiling or PostgreSQL correlation in file mode.
+        # Environment settings do not control PostgreSQL correlation in file mode.
         if not config_file:
             configure_postgresql_trace_context_propagation(env)
-            configure_environment_profiling(env)
 
 
 def _configure_declarative_sdk(config_file: str, **kwargs) -> OpenTelemetryConfiguration | None:

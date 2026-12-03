@@ -331,7 +331,8 @@ def test_exit_flushes_final_profile_after_sampling_stops(monkeypatch, profiling_
 
     active_spans = ExitStack()
     if profiling_mode == "continuous":
-        _start_continuous_profiling(resource=resource, interval_millis=60000, logger=FakeProfilingLogger())
+        context = _start_continuous_profiling(resource=resource, interval_millis=60000, logger=FakeProfilingLogger())
+        assert context.interval_millis == 60000
     else:
         from splunk_otel._declarative_profiling import _configure_declarative_profiling
 

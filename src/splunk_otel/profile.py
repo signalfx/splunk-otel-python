@@ -30,7 +30,6 @@ from splunk_otel import profile_pb2
 from splunk_otel._logging import log_exception
 from splunk_otel.env import Env
 
-_DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS = 1000
 _SCOPE_VERSION = "0.2.0"
 _SCOPE_NAME = "otel.profiling"
 _SAMPLING_ERROR_LOG_INTERVAL_SECONDS = 60
@@ -49,6 +48,7 @@ class ProfilingContext:
         stacktrace_filter: Callable[[list[dict], dict], list[dict]] | None = None,
         instrumentation_source: Literal["continuous", "snapshot"] | None = "continuous",
     ) -> None:
+        self._interval_millis = interval_millis
         start_thread_context_tracking()
         scraper = _ProfileScraper(
             resource,
@@ -59,6 +59,10 @@ class ProfilingContext:
             instrumentation_source=instrumentation_source,
         )
         self._timer: _IntervalTimer = _IntervalTimer(interval_millis, scraper.tick)
+
+    @property
+    def interval_millis(self) -> int:
+        return self._interval_millis
 
     def start(self) -> None:
         try:
