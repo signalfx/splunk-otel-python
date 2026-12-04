@@ -56,9 +56,6 @@ configurator = "splunk_otel.configurator:SplunkConfigurator"
 [project.entry-points.opentelemetry_distro]
 splunk_distro = "splunk_otel.distro:SplunkDistro"
 
-[project.entry-points._opentelemetry_opamp]
-post_sdk_init_function = "splunk_otel.opamp:start_opamp"
-
 [tool.hatch.version]
 path = "src/splunk_otel/__about__.py"
 

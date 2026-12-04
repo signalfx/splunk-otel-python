@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+from dataclasses import dataclass
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.version import __version__ as version
@@ -28,19 +29,31 @@ from splunk_otel.profile import (
 _logger = logging.getLogger(__name__)
 
 
-def configure_environment_profiling(env: Env | None = None) -> None:
-    env = env or Env()
+@dataclass(frozen=True)
+class ProfilingStartupResult:
+    continuous_interval_millis: int | None = None
+    snapshot_interval_millis: int | None = None
+
+
+def configure_environment_profiling(env: Env) -> ProfilingStartupResult:
+    continuous_interval = None
+    snapshot_interval = None
     if env.is_true(SPLUNK_PROFILER_ENABLED):
-        start_continuous_profiling_from_env(env)
+        continuous = start_continuous_profiling_from_env(env)
+        if continuous is not None:
+            _, continuous_interval = continuous
     if env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED):
-        start_snapshot_profiling_from_env(env)
+        snapshot_interval = start_snapshot_profiling_from_env(env)
+    return ProfilingStartupResult(
+        continuous_interval_millis=continuous_interval,
+        snapshot_interval_millis=snapshot_interval,
+    )
 
 
-def start_continuous_profiling_from_env(env: Env | None = None) -> ProfilingContext | None:
+def start_continuous_profiling_from_env(env: Env) -> tuple[ProfilingContext, int] | None:
     try:
-        env = env or Env()
         interval_millis = env.getint(SPLUNK_PROFILER_CALL_STACK_INTERVAL, _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS)
-        return _start_continuous_profiling(
+        context = _start_continuous_profiling(
             resource=_mk_resource(env.getval(OTEL_SERVICE_NAME)),
             interval_millis=interval_millis,
             logger=_get_profiling_logger(),
@@ -48,19 +61,23 @@ def start_continuous_profiling_from_env(env: Env | None = None) -> ProfilingCont
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure continuous profiling from environment settings")
         return None
+    return context, interval_millis
 
 
-def start_snapshot_profiling_from_env(env: Env) -> None:
+def start_snapshot_profiling_from_env(env: Env) -> int | None:
     try:
+        interval_millis = env.getint(SPLUNK_SNAPSHOT_SAMPLING_INTERVAL, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS)
         trace.get_tracer_provider().add_span_processor(
             CallgraphsSpanProcessor(
                 _mk_resource(env.getval(OTEL_SERVICE_NAME)),
                 _get_profiling_logger(),
-                env.getint(SPLUNK_SNAPSHOT_SAMPLING_INTERVAL, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS),
+                interval_millis,
             )
         )
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure snapshot profiling from environment settings")
+        return None
+    return interval_millis
 
 
 def _mk_resource(service_name: str) -> Resource:

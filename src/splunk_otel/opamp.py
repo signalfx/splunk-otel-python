@@ -38,19 +38,22 @@ from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_TRACES_PROTOCOL,
 )
 
+from splunk_otel.callgraphs.span_processor import _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS
 from splunk_otel.env import (
-    Env,
     SPLUNK_OPAMP_ENABLED,
     SPLUNK_OPAMP_ENDPOINT,
     SPLUNK_OPAMP_POLLING_INTERVAL,
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
-    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
 )
+from splunk_otel.profile import _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS
 
 if TYPE_CHECKING:
     from opentelemetry.sdk.resources import Resource
+
+    from splunk_otel._environment_profiling import ProfilingStartupResult
+    from splunk_otel.env import Env
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +61,6 @@ _CONFIG_FILENAME = "environment"
 _CONFIG_CONTENT_TYPE = "text/plain; format=properties; vendor=splunk; v=1.0.0"
 _DEFAULT_OPAMP_ENDPOINT = "http://localhost:4320/v1/opamp"
 _DEFAULT_OPAMP_POLLING_INTERVAL_MS = 30000
-_DEFAULT_PROFILER_CALL_STACK_INTERVAL = 1000
-_DEFAULT_SNAPSHOT_SAMPLING_INTERVAL = 10
 _DEFAULT_GRPC_ENDPOINT = "http://localhost:4317"
 _DEFAULT_HTTP_ENDPOINT = "http://localhost:4318/"
 _OTLP_PROTOCOL_HTTP_PROTOBUF = "http/protobuf"
@@ -120,9 +121,7 @@ class _SplunkCallbacks(OpAMPCallbacks):
         )
 
 
-def start_opamp(resource: Resource) -> None:
-    """Start the Splunk OpAMP agent after the OpenTelemetry SDK starts."""
-    env = Env()
+def start_opamp(resource: Resource, *, env: Env, profiling: ProfilingStartupResult) -> None:
     if not env.is_true(SPLUNK_OPAMP_ENABLED):
         logger.debug("OpAMP disabled (%s is not true)", SPLUNK_OPAMP_ENABLED)
         return
@@ -143,7 +142,7 @@ def start_opamp(resource: Resource) -> None:
         client = _build_client(endpoint, resource.attributes)
         _start_agent(
             polling_interval_ms,
-            build_effective_config_report(env),
+            build_effective_config_report(env, profiling),
             client,
         )
         logger.info("OpAMP client started: %s", _sanitize_endpoint_for_reporting(endpoint))
@@ -151,7 +150,9 @@ def start_opamp(resource: Resource) -> None:
         logger.exception("Failed to start OpAMP client")
 
 
-def build_effective_config_report(env: Env) -> str:
+def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -> str:
+    continuous_interval = profiling.continuous_interval_millis
+    snapshot_interval = profiling.snapshot_interval_millis
     values = (
         (
             OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
@@ -167,30 +168,20 @@ def build_effective_config_report(env: Env) -> str:
         ),
         (
             SPLUNK_PROFILER_ENABLED,
-            _bool_to_str(value=env.is_true(SPLUNK_PROFILER_ENABLED)),
+            _bool_to_str(value=continuous_interval is not None),
         ),
         (_SPLUNK_PROFILER_MEMORY_ENABLED, "false"),
         (
             SPLUNK_SNAPSHOT_PROFILER_ENABLED,
-            _bool_to_str(value=env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)),
+            _bool_to_str(value=snapshot_interval is not None),
         ),
         (
             _SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL,
-            str(
-                env.getint(
-                    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
-                    _DEFAULT_SNAPSHOT_SAMPLING_INTERVAL,
-                )
-            ),
+            str(snapshot_interval if snapshot_interval is not None else _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS),
         ),
         (
             SPLUNK_PROFILER_CALL_STACK_INTERVAL,
-            str(
-                env.getint(
-                    SPLUNK_PROFILER_CALL_STACK_INTERVAL,
-                    _DEFAULT_PROFILER_CALL_STACK_INTERVAL,
-                )
-            ),
+            str(continuous_interval if continuous_interval is not None else _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS),
         ),
         (_OTEL_CONFIG_FILE, "null"),
         (_OTEL_EXPERIMENTAL_CONFIG_FILE, "null"),

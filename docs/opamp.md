@@ -6,9 +6,10 @@ settings. Agents connected to Splunk Observability Cloud appear on the Fleet
 Management page.
 
 OpAMP support is provisional. Remote configuration is not supported yet.
-When `OTEL_CONFIG_FILE` is set, OpAMP does not report the declarative file as
-effective configuration. OpAMP continues to report settings derived from
-environment variables.
+OpAMP starts when `SplunkConfigurator` uses environment configuration. Its
+first report marks continuous profiling as enabled when the sampler starts and
+snapshot profiling as enabled when the span processor attaches. The report uses
+the default interval for each profiling mode that is disabled or fails to start.
 
 ## Default connection
 

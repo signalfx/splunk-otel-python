@@ -24,8 +24,8 @@ from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
 )
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.util._importlib_metadata import entry_points
 
+from splunk_otel._environment_profiling import ProfilingStartupResult
 from splunk_otel.env import (
     Env,
     SPLUNK_OPAMP_ENABLED,
@@ -34,7 +34,6 @@ from splunk_otel.env import (
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
-    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
 )
 from splunk_otel.opamp import (
     _build_client,
@@ -43,6 +42,8 @@ from splunk_otel.opamp import (
     build_effective_config_report,
     start_opamp,
 )
+
+_PROFILING_DISABLED = ProfilingStartupResult()
 
 
 class FakeClient:
@@ -67,19 +68,13 @@ def parse_properties(content):
     return dict(line.split("=", 1) for line in content.splitlines())
 
 
-def test_opamp_post_sdk_entry_point_is_registered():
-    [entry_point] = entry_points(group="_opentelemetry_opamp", name="post_sdk_init_function")
-
-    assert entry_point.value == "splunk_otel.opamp:start_opamp"
-
-
 def test_start_opamp_returns_when_disabled(monkeypatch):
     monkeypatch.setattr(
         "splunk_otel.opamp._build_client",
         lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected call")),
     )
 
-    start_opamp(Resource.create({}))
+    start_opamp(Resource.create({}), env=Env({}), profiling=_PROFILING_DISABLED)
 
 
 def test_start_opamp_uses_defaults_when_enabled(monkeypatch):
@@ -95,7 +90,7 @@ def test_start_opamp_uses_defaults_when_enabled(monkeypatch):
         lambda polling_interval_ms, _report, _client: captured.update(polling_interval_ms=polling_interval_ms),
     )
 
-    start_opamp(Resource.create({}))
+    start_opamp(Resource.create({}), env=Env(), profiling=_PROFILING_DISABLED)
 
     assert captured == {
         "endpoint": "http://localhost:4320/v1/opamp",
@@ -119,7 +114,7 @@ def test_start_opamp_logs_sanitized_endpoint(monkeypatch, caplog):
     )
 
     with caplog.at_level(logging.INFO):
-        start_opamp(Resource.create({}))
+        start_opamp(Resource.create({}), env=Env(), profiling=_PROFILING_DISABLED)
 
     assert caplog.messages == ["OpAMP client started: https://opamp.example.com/v1/opamp"]
 
@@ -139,7 +134,7 @@ def test_start_opamp_uses_default_for_non_positive_polling_interval(monkeypatch,
 
     for interval in ("0", "-1"):
         monkeypatch.setenv(SPLUNK_OPAMP_POLLING_INTERVAL, interval)
-        start_opamp(Resource.create({}))
+        start_opamp(Resource.create({}), env=Env(), profiling=_PROFILING_DISABLED)
 
     assert captured == [30000, 30000]
     assert caplog.messages == [
@@ -148,7 +143,7 @@ def test_start_opamp_uses_default_for_non_positive_polling_interval(monkeypatch,
     ]
 
 
-def test_start_opamp_uses_resource_from_sdk_hook(monkeypatch):
+def test_start_opamp_uses_the_supplied_resource(monkeypatch):
     resource = Resource.create({"service.name": "checkout"})
     captured = {}
 
@@ -168,7 +163,7 @@ def test_start_opamp_uses_resource_from_sdk_hook(monkeypatch):
         ),
     )
 
-    start_opamp(resource)
+    start_opamp(resource, env=Env(), profiling=_PROFILING_DISABLED)
 
     assert captured["endpoint"] == "http://host/opamp"
     assert captured["polling_interval_ms"] == 2500
@@ -184,7 +179,7 @@ def test_start_opamp_logs_start_exception(monkeypatch, caplog):
     )
 
     with caplog.at_level(logging.ERROR):
-        start_opamp(Resource.create({}))
+        start_opamp(Resource.create({}), env=Env(), profiling=_PROFILING_DISABLED)
 
     assert "Failed to start OpAMP client" in caplog.text
 
@@ -295,7 +290,7 @@ def test_sanitize_endpoint_for_reporting():
 
 
 def test_effective_config_report_uses_defaults():
-    assert parse_properties(build_effective_config_report(Env({}))) == {
+    assert parse_properties(build_effective_config_report(Env({}), _PROFILING_DISABLED)) == {
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://localhost:4317",
         "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://localhost:4317",
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "http://localhost:4317",
@@ -309,19 +304,10 @@ def test_effective_config_report_uses_defaults():
     }
 
 
-def test_effective_config_report_uses_configured_splunk_values():
-    report = parse_properties(
-        build_effective_config_report(
-            Env(
-                {
-                    SPLUNK_PROFILER_ENABLED: "true",
-                    SPLUNK_PROFILER_CALL_STACK_INTERVAL: "500",
-                    SPLUNK_SNAPSHOT_PROFILER_ENABLED: "true",
-                    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL: "25",
-                }
-            )
-        )
-    )
+def test_effective_config_report_uses_applied_profiling_settings():
+    profiling = ProfilingStartupResult(continuous_interval_millis=500, snapshot_interval_millis=25)
+
+    report = parse_properties(build_effective_config_report(Env({}), profiling))
 
     assert report[SPLUNK_PROFILER_ENABLED] == "true"
     assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == "500"
@@ -338,7 +324,8 @@ def test_effective_config_report_uses_signal_specific_endpoints():
                     OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "https://metrics.example.com",
                     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "https://logs.example.com",
                 }
-            )
+            ),
+            _PROFILING_DISABLED,
         )
     )
 
@@ -356,7 +343,8 @@ def test_effective_config_report_sanitizes_endpoint_credentials_and_parameters()
                     OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "https://bob:password@metrics.example.com/v1/metrics?token=def",
                     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "https://carol:pass@logs.example.com/v1/logs#fragment",
                 }
-            )
+            ),
+            _PROFILING_DISABLED,
         )
     )
 
@@ -373,7 +361,8 @@ def test_effective_config_report_appends_http_signal_paths():
                     OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318",
                     OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
                 }
-            )
+            ),
+            _PROFILING_DISABLED,
         )
     )
 
@@ -390,7 +379,8 @@ def test_effective_config_report_honors_signal_protocol_and_exporter():
                     OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: "http/protobuf",
                     OTEL_LOGS_EXPORTER: "otlp_proto_http",
                 }
-            )
+            ),
+            _PROFILING_DISABLED,
         )
     )
 
