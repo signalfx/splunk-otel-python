@@ -83,7 +83,8 @@ def start_profiling(env: Env | None = None) -> ProfilingContext | None:
     """Start continuous profiling using environment settings; return None on failure."""
     from splunk_otel._environment_profiling import start_continuous_profiling_from_env
 
-    return start_continuous_profiling_from_env(env)
+    started = start_continuous_profiling_from_env(env or Env())
+    return started[0] if started is not None else None
 
 
 def _start_continuous_profiling(resource: Resource, interval_millis: int, logger: Logger) -> ProfilingContext:

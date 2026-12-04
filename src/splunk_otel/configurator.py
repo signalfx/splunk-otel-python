@@ -17,15 +17,18 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from opentelemetry import trace
 from opentelemetry.instrumentation.propagators import set_global_response_propagator
 from opentelemetry.sdk._configuration import _OTelSDKConfigurator
 from opentelemetry.sdk.environment_variables import OTEL_CONFIG_FILE
 from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import SPLUNK_TRACE_RESPONSE_HEADER_ENABLED, Env
+from splunk_otel.opamp import start_opamp
 from splunk_otel.propagator import ServerTimingResponsePropagator
 from splunk_otel.runtime import (
     _SERVER_TIMING_DEFAULT_ENABLED,
@@ -52,7 +55,6 @@ class SplunkConfigurator(_OTelSDKConfigurator):
                 return
             server_timing_enabled = _declarative_server_timing_enabled(config)
         else:
-            # use the env var configuration logic from the upstream configurator
             super()._configure(**kwargs)
             server_timing_enabled = env.is_true(
                 SPLUNK_TRACE_RESPONSE_HEADER_ENABLED,
@@ -63,10 +65,14 @@ class SplunkConfigurator(_OTelSDKConfigurator):
             set_global_response_propagator(ServerTimingResponsePropagator())
         configure_logging_instrumentation(env)
 
-        # Environment settings do not control profiling or PostgreSQL correlation in file mode.
         if not config_file:
             configure_postgresql_trace_context_propagation(env)
-            configure_environment_profiling(env)
+            tracer_provider = trace.get_tracer_provider()
+            resource = tracer_provider.resource if isinstance(tracer_provider, SDKTracerProvider) else None
+            # Profiling startup errors need the log handler installed above.
+            profiling = configure_environment_profiling(env)
+            if resource is not None:
+                start_opamp(resource, env=env, profiling=profiling)
 
 
 def _configure_declarative_sdk(config_file: str, **kwargs) -> OpenTelemetryConfiguration | None:

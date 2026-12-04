@@ -26,6 +26,8 @@ from opentelemetry.configuration.models import (
     OpenTelemetryConfiguration,
     Resource as ResourceConfig,
 )
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
 
 from splunk_otel.configurator import (
     _configure_declarative_sdk,
@@ -92,6 +94,78 @@ def test_invalid_file_fails_configuration(tmp_path):
 
     with pytest.raises(ConfigurationError):
         _configure_declarative_sdk(str(config_file))
+
+
+@pytest.mark.parametrize("mode", ["splunk", "preinstalled", "noop", "custom", "sdk"])
+def test_environment_opamp_startup(mode):
+    script = dedent("""
+        import sys
+        from opentelemetry import trace
+        from opentelemetry.sdk._configuration import _OTelSDKConfigurator
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from splunk_otel import _environment_profiling, opamp
+        from splunk_otel.configurator import SplunkConfigurator
+
+        mode = sys.argv[1]
+        if mode == "preinstalled":
+            trace.set_tracer_provider(TracerProvider(
+                resource=Resource({"service.name": "preinstalled", "service.instance.id": "existing-instance"}),
+            ))
+        elif mode == "noop":
+            trace.set_tracer_provider(trace.NoOpTracerProvider())
+        elif mode == "custom":
+            class CustomProvider(trace.NoOpTracerProvider):
+                resource = Resource({"service.name": "custom"})
+
+            trace.set_tracer_provider(CustomProvider())
+
+        def fail_continuous_profiling(**_kwargs):
+            raise RuntimeError("profiler failed to start")
+
+        reports = []
+        _environment_profiling._start_continuous_profiling = fail_continuous_profiling
+        opamp._build_client = lambda _endpoint, attributes: attributes
+        opamp._start_agent = lambda _interval, report, attributes: reports.append((report, attributes))
+
+        configurator = _OTelSDKConfigurator() if mode == "sdk" else SplunkConfigurator()
+        configurator.configure(
+            resource_attributes={"service.name": "configured", "service.instance.id": "configured-instance"},
+        )
+
+        if mode in {"sdk", "noop", "custom"}:
+            assert reports == []
+        else:
+            ((report, attributes),) = reports
+            if mode == "preinstalled":
+                assert attributes["service.name"] == "preinstalled"
+                assert attributes["service.instance.id"] == "existing-instance"
+            else:
+                assert attributes["service.name"] == "configured"
+                assert attributes["service.instance.id"] == "configured-instance"
+            assert dict(line.split("=", 1) for line in report.splitlines())["SPLUNK_PROFILER_ENABLED"] == "false"
+    """)
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_LOGS_EXPORTER="none",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="logging",
+        SPLUNK_OPAMP_ENABLED="true",
+        SPLUNK_PROFILER_ENABLED="true",
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, mode],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    if mode in {"splunk", "preinstalled"}:
+        assert "profiler failed to start" in result.stderr
 
 
 @pytest.mark.parametrize("existing_provider", ["none", "sdk", "noop"])
@@ -212,6 +286,9 @@ def test_declarative_server_timing_reads_splunk_http_configuration():
 def test_configurator_activates_environment_features_only_without_config_file(monkeypatch, use_config_file):
     enable_calls = []
     profiling_calls = []
+    opamp_calls = []
+    resource = Resource({"service.name": "test-service"})
+    tracer_provider = TracerProvider(resource=resource, shutdown_on_exit=False)
     monkeypatch.setenv("SPLUNK_DB_TRACE_CONTEXT_PROPAGATION_ENABLED", "true")
     if use_config_file:
         monkeypatch.setenv("OTEL_CONFIG_FILE", "config.yaml")
@@ -230,6 +307,13 @@ def test_configurator_activates_environment_features_only_without_config_file(mo
         "splunk_otel.configurator.configure_environment_profiling", lambda _env: profiling_calls.append(True)
     )
     monkeypatch.setattr(
+        "splunk_otel.configurator.trace.get_tracer_provider",
+        lambda: tracer_provider,
+    )
+    monkeypatch.setattr(
+        "splunk_otel.configurator.start_opamp", lambda resource, **_kwargs: opamp_calls.append(resource)
+    )
+    monkeypatch.setattr(
         "splunk_otel.runtime.enable_postgresql_trace_context_propagation",
         lambda: enable_calls.append(True),
     )
@@ -238,3 +322,4 @@ def test_configurator_activates_environment_features_only_without_config_file(mo
 
     assert enable_calls == ([] if use_config_file else [True])
     assert profiling_calls == ([] if use_config_file else [True])
+    assert opamp_calls == ([] if use_config_file else [resource])

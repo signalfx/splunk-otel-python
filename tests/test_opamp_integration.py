@@ -24,6 +24,7 @@ import pytest
 from opentelemetry._opamp.agent import OpAMPAgent
 from opentelemetry._opamp.proto import opamp_pb2
 
+from splunk_otel._environment_profiling import ProfilingStartupResult
 from splunk_otel.env import Env
 from splunk_otel.opamp import _build_client, _start_agent, build_effective_config_report
 
@@ -117,7 +118,7 @@ def opamp_agent_factory(opamp_server):
         client = _build_client(opamp_server.endpoint, {"service.name": "opamp-integration-test"})
         agent = _start_agent(
             polling_interval_ms,
-            build_effective_config_report(Env({})),
+            build_effective_config_report(Env({}), ProfilingStartupResult()),
             client,
             # Use public constructor options to test retry exhaustion without long backoffs.
             agent_factory=partial(OpAMPAgent, max_retries=1, initial_backoff=0),
@@ -142,7 +143,7 @@ def test_initial_state_retries_beyond_retry_limit_before_sending_heartbeats(opam
     assert initial.message.HasField("agent_description")
     config_file = initial.message.effective_config.config_map.config_map["environment"]
     assert config_file.content_type == "text/plain; format=properties; vendor=splunk; v=1.0.0"
-    assert config_file.body.decode() == build_effective_config_report(Env({}))
+    assert config_file.body.decode() == build_effective_config_report(Env({}), ProfilingStartupResult())
 
     # Exceed max_retries=1: every failed attempt must still send the initial state.
     for _ in range(3):
