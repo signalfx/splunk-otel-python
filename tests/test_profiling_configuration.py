@@ -353,8 +353,9 @@ def test_invalid_callgraphs_setting_fails_before_either_mode_starts(profiling_co
 def test_environment_startup_only_starts_continuous_profiling_when_enabled(profiling_contexts, enabled):
     environment = Env({"SPLUNK_PROFILER_ENABLED": str(enabled).lower(), "SPLUNK_PROFILER_CALL_STACK_INTERVAL": "250"})
 
-    configure_environment_profiling(environment)
+    profiling = configure_environment_profiling(environment)
 
+    assert profiling.continuous_interval_millis == (250 if enabled else None)
     assert len(profiling_contexts) == int(enabled)
     if enabled:
         (context,) = profiling_contexts
