@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from collections import OrderedDict
+from dataclasses import dataclass
 from traceback import StackSummary
 from typing import Literal
 from collections.abc import Callable
@@ -38,6 +39,14 @@ _SAMPLING_ERROR_LOG_INTERVAL_SECONDS = 60
 _thread_states: dict[int, tuple[int, int] | None] = {}
 _context_tracking_started = False
 _logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ProfilingStartupResult:
+    continuous_interval_millis: int | None = None
+    snapshot_interval_millis: int | None = None
+    snapshot_selection_probability: float | None = None
+    profiling_exporter_endpoint: str | None = None
 
 
 class ProfilingContext:
@@ -257,6 +266,10 @@ def _pb_profile_to_str(pb_profile) -> str:
 class _IntervalTimer:
     def __init__(self, interval_millis, target):
         self.interval_seconds = interval_millis / 1e3
+        if self.interval_seconds > threading.TIMEOUT_MAX:
+            message = "Profiling sampling interval exceeds the platform timeout limit"
+            raise ValueError(message)
+
         self.target = target
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.running = False

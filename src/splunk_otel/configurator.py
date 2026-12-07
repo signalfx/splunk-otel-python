@@ -50,32 +50,27 @@ class SplunkConfigurator(_OTelSDKConfigurator):
         env = Env()
         config_file = env.getval(OTEL_CONFIG_FILE)
         if config_file:
-            config = _configure_declarative_sdk(config_file, **kwargs)
-            if config is None:
-                return
-            server_timing_enabled = _declarative_server_timing_enabled(config)
-        else:
-            super()._configure(**kwargs)
-            server_timing_enabled = env.is_true(
+            _configure_declarative(config_file, env, **kwargs)
+            return
+
+        super()._configure(**kwargs)
+        _configure_server_timing_and_logging(
+            env,
+            server_timing_enabled=env.is_true(
                 SPLUNK_TRACE_RESPONSE_HEADER_ENABLED,
                 str(_SERVER_TIMING_DEFAULT_ENABLED),
-            )
-
-        if server_timing_enabled:
-            set_global_response_propagator(ServerTimingResponsePropagator())
-        configure_logging_instrumentation(env)
-
-        if not config_file:
-            configure_postgresql_trace_context_propagation(env)
-            tracer_provider = trace.get_tracer_provider()
-            resource = tracer_provider.resource if isinstance(tracer_provider, SDKTracerProvider) else None
-            # Profiling startup errors need the log handler installed above.
-            profiling = configure_environment_profiling(env)
-            if resource is not None:
-                start_opamp(resource, env=env, profiling=profiling)
+            ),
+        )
+        configure_postgresql_trace_context_propagation(env)
+        tracer_provider = trace.get_tracer_provider()
+        resource = tracer_provider.resource if isinstance(tracer_provider, SDKTracerProvider) else None
+        # Profiling startup errors need the log handler installed above.
+        profiling = configure_environment_profiling(env)
+        if resource is not None:
+            start_opamp(resource, env=env, profiling=profiling)
 
 
-def _configure_declarative_sdk(config_file: str, **kwargs) -> OpenTelemetryConfiguration | None:
+def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
     from opentelemetry.configuration import load_config_file
     from opentelemetry.configuration._logger_provider import configure_logger_provider
     from opentelemetry.configuration._meter_provider import configure_meter_provider
@@ -94,7 +89,7 @@ def _configure_declarative_sdk(config_file: str, **kwargs) -> OpenTelemetryConfi
     config = load_config_file(config_file)
     if config.disabled:
         _logger.warning("Declarative configuration has disabled=true; skipping SDK setup.")
-        return None
+        return
 
     resource = _create_declarative_resource(config.resource)
     configure_tracer_provider(config.tracer_provider, resource)
@@ -102,8 +97,18 @@ def _configure_declarative_sdk(config_file: str, **kwargs) -> OpenTelemetryConfi
     configure_logger_provider(config.logger_provider, resource)
     configure_propagator(config.propagator)
     configure_instrumentation(config.instrumentation_development)
-    _configure_declarative_profiling(config.distribution, resource)
-    return config
+    profiling = _configure_declarative_profiling(config.distribution, resource)
+    _configure_server_timing_and_logging(env, server_timing_enabled=_declarative_server_timing_enabled(config))
+
+    from splunk_otel._declarative_opamp import configure_declarative_opamp
+
+    configure_declarative_opamp(resource, config_file=config_file, config=config, profiling=profiling)
+
+
+def _configure_server_timing_and_logging(env: Env, *, server_timing_enabled: bool) -> None:
+    if server_timing_enabled:
+        set_global_response_propagator(ServerTimingResponsePropagator())
+    configure_logging_instrumentation(env)
 
 
 def _declarative_server_timing_enabled(config: OpenTelemetryConfiguration) -> bool:

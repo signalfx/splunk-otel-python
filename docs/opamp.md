@@ -6,10 +6,9 @@ settings. Agents connected to Splunk Observability Cloud appear on the Fleet
 Management page.
 
 OpAMP support is provisional. Remote configuration is not supported yet.
-OpAMP starts when `SplunkConfigurator` uses environment configuration. Its
-first report marks continuous profiling as enabled when the sampler starts and
-snapshot profiling as enabled when the span processor attaches. The report uses
-the default interval for each profiling mode that is disabled or fails to start.
+The first report reflects the profiling settings that took effect at startup.
+The YAML report lists active OTLP exporter endpoints, including the dedicated
+profiling exporter, and omits disabled profilers.
 
 ## Default connection
 
@@ -17,11 +16,11 @@ the default interval for each profiling mode that is disabled or fails to start.
 Python process -> Splunk OpenTelemetry Collector -> Splunk Observability Cloud
 ```
 
-The Python process sends OpAMP messages to
-`http://localhost:4320/v1/opamp` by default. The collector must listen on that
-address and forward the messages to Splunk Observability Cloud.
+The default OpAMP endpoint is `http://localhost:4320/v1/opamp`. The Collector
+must listen on that address and forward the messages to Splunk Observability
+Cloud. See [Fleet Management setup](https://help.splunk.com/en/splunk-observability-cloud/manage-data/manage-otel-agents-and-collectors/manage-opentelemetry-agents-and-collectors/set-up-opentelemetry-fleet-management-for-inventory-management#configure-opamp-for-agents).
 
-## Enable OpAMP
+## Enable OpAMP with environment variables
 
 ```sh
 SPLUNK_OPAMP_ENABLED=true \
@@ -36,6 +35,24 @@ opentelemetry-instrument python app.py
 | `SPLUNK_OPAMP_ENDPOINT`            | `http://localhost:4320/v1/opamp`   | OpAMP endpoint.                |
 | `SPLUNK_OPAMP_POLLING_INTERVAL`    | `30000`                            | Report interval, in milliseconds. |
 
+## Enable OpAMP with declarative config
+
+Add the `opamp/development` block under `distribution.splunk` in the YAML file
+selected by `OTEL_CONFIG_FILE`.
+
+```yaml
+file_format: "1.0"
+distribution:
+  splunk:
+    opamp/development: {}
+```
+
+This enables OpAMP with the default local Collector endpoint. Set `endpoint`
+inside the block if your Collector uses a different address. Set
+`polling_interval` to override the default of `30000` milliseconds.
+
+OpAMP reports a filtered set of effective settings. It removes credentials,
+query strings, and fragments from reported exporter endpoints and omits headers.
 
 ## Troubleshooting
 

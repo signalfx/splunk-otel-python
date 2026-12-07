@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from opentelemetry._opamp.agent import OpAMPAgent
@@ -52,8 +53,8 @@ from splunk_otel.profile import _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS
 if TYPE_CHECKING:
     from opentelemetry.sdk.resources import Resource
 
-    from splunk_otel._environment_profiling import ProfilingStartupResult
     from splunk_otel.env import Env
+    from splunk_otel.profile import ProfilingStartupResult
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,14 @@ _SPLUNK_PROFILER_MEMORY_ENABLED = "SPLUNK_PROFILER_MEMORY_ENABLED"
 _SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL = "SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"
 _OTEL_CONFIG_FILE = "OTEL_CONFIG_FILE"
 _OTEL_EXPERIMENTAL_CONFIG_FILE = "OTEL_EXPERIMENTAL_CONFIG_FILE"
+
+
+@dataclass(frozen=True)
+class EffectiveConfigReport:
+    filename: str
+    content_type: str
+    body: str
+
 
 _SIGNAL_ENV_VARS = {
     "traces": {
@@ -138,19 +147,31 @@ def start_opamp(resource: Resource, *, env: Env, profiling: ProfilingStartupResu
             _DEFAULT_OPAMP_POLLING_INTERVAL_MS,
         )
         polling_interval_ms = _DEFAULT_OPAMP_POLLING_INTERVAL_MS
+
+    _start_opamp(
+        resource,
+        endpoint=endpoint,
+        polling_interval_ms=polling_interval_ms,
+        build_report=lambda: build_effective_config_report(env, profiling),
+    )
+
+
+def _start_opamp(
+    resource: Resource,
+    *,
+    endpoint: str,
+    polling_interval_ms: int,
+    build_report: Callable[[], EffectiveConfigReport],
+) -> None:
     try:
         client = _build_client(endpoint, resource.attributes)
-        _start_agent(
-            polling_interval_ms,
-            build_effective_config_report(env, profiling),
-            client,
-        )
+        _start_agent(polling_interval_ms, build_report(), client)
         logger.info("OpAMP client started: %s", _sanitize_endpoint_for_reporting(endpoint))
     except Exception:
         logger.exception("Failed to start OpAMP client")
 
 
-def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -> str:
+def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -> EffectiveConfigReport:
     continuous_interval = profiling.continuous_interval_millis
     snapshot_interval = profiling.snapshot_interval_millis
     values = (
@@ -186,7 +207,11 @@ def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -
         (_OTEL_CONFIG_FILE, "null"),
         (_OTEL_EXPERIMENTAL_CONFIG_FILE, "null"),
     )
-    return "\n".join(f"{key}={value}" for key, value in values)
+    return EffectiveConfigReport(
+        filename=_CONFIG_FILENAME,
+        content_type=_CONFIG_CONTENT_TYPE,
+        body="\n".join(f"{key}={value}" for key, value in values),
+    )
 
 
 def _build_client(
@@ -236,13 +261,13 @@ def _encode_resource_attribute(
 
 def _start_agent(
     polling_interval_ms: int,
-    effective_config_report: str,
+    effective_config_report: EffectiveConfigReport,
     client,
     agent_factory=OpAMPAgent,
 ):
     client.update_effective_config(
-        {_CONFIG_FILENAME: effective_config_report},
-        content_type=_CONFIG_CONTENT_TYPE,
+        {effective_config_report.filename: effective_config_report.body},
+        content_type=effective_config_report.content_type,
     )
     agent = agent_factory(
         interval=polling_interval_ms / 1000,
