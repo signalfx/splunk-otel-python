@@ -18,6 +18,7 @@ from pathlib import Path
 import subprocess
 import sys
 from textwrap import dedent
+from threading import TIMEOUT_MAX
 
 import pytest
 from opentelemetry.configuration import ConfigurationError
@@ -301,6 +302,12 @@ def test_declarative_server_timing_reads_splunk_http_configuration():
             "distribution:\n  splunk:\n    opamp/development: {endpoint: null}\n",
             None,
             id="declarative-invalid-endpoint",
+        ),
+        pytest.param(
+            "distribution:\n  splunk:\n    opamp/development:\n"
+            f"      polling_interval: {int(TIMEOUT_MAX * 1000) + 1}\n",
+            None,
+            id="declarative-oversized-polling-interval",
         ),
     ],
 )

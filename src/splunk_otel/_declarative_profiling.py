@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator, ValidationError, validators
 from opentelemetry import trace
-from opentelemetry._logs import Logger
+from opentelemetry._logs import Logger, NoOpLogger
 from opentelemetry.configuration import ConfigurationError
 from opentelemetry.configuration._conversion import _dict_to_dataclass
 from opentelemetry.configuration._logger_provider import create_logger_provider
@@ -93,7 +93,7 @@ def _configure_declarative_profiling(distribution_config: dict | None, resource:
         continuous_interval_millis=continuous_interval,
         snapshot_interval_millis=snapshot_interval,
         snapshot_selection_probability=snapshot_selection_probability,
-        profiling_exporter_endpoint=exporter_endpoint,
+        profiling_exporter_endpoint=None if isinstance(logger, NoOpLogger) else exporter_endpoint,
     )
 
 

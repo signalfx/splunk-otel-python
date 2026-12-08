@@ -153,9 +153,9 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
 
 
 @pytest.mark.parametrize(
-    ("config_yaml", "report_yaml", "expect_interval_warning"),
+    ("config_yaml", "report_yaml", "expect_interval_warning", "sdk_disabled"),
     [
-        pytest.param("", "", False, id="no-exporters"),
+        pytest.param("", "", False, False, id="no-exporters"),
         pytest.param(
             """\
             distribution:
@@ -178,7 +178,36 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                     selection_probability: 0.01
             """,
             False,
+            False,
             id="profiling-only",
+        ),
+        pytest.param(
+            """\
+            distribution:
+              splunk:
+                profiling:
+                  exporter:
+                    otlp_log_http:
+                      endpoint: http://127.0.0.1:1/v1/profiles
+                      timeout: 100
+                  always_on:
+                    cpu_profiler:
+                      sampling_interval: 425
+            """,
+            """\
+            distribution:
+              splunk:
+                profiling:
+                  exporter:
+                    otlp_log_http:
+                      endpoint: http://127.0.0.1:1/v1/profiles
+                  always_on:
+                    cpu_profiler:
+                      sampling_interval: 425
+            """,
+            False,
+            False,
+            id="continuous-profiling",
         ),
         pytest.param(
             f"""\
@@ -190,7 +219,36 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
             """,
             "",
             True,
+            False,
             id="oversized-callgraphs",
+        ),
+        pytest.param(
+            """\
+            tracer_provider:
+              processors:
+                - simple: {exporter: {otlp_http: {}}}
+            meter_provider:
+              readers:
+                - periodic: {exporter: {otlp_http: {}}}
+            logger_provider:
+              processors:
+                - batch: {exporter: {otlp_http: {}}}
+            distribution:
+              splunk:
+                profiling:
+                  callgraphs: {}
+            """,
+            """\
+            distribution:
+              splunk:
+                profiling:
+                  callgraphs:
+                    sampling_interval: 10
+                    selection_probability: 0.01
+            """,
+            False,
+            True,
+            id="disabled-sdk",
         ),
         pytest.param(
             f"""\
@@ -281,12 +339,13 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                     selection_probability: 0.01
             """,
             True,
+            False,
             id="all-exporters",
         ),
     ],
 )
 def test_declarative_startup_sends_effective_yaml(
-    opamp_server, tmp_path, config_yaml, report_yaml, expect_interval_warning
+    opamp_server, tmp_path, config_yaml, report_yaml, expect_interval_warning, sdk_disabled
 ):
     config_file = "agent.yaml"
     config = yaml.safe_load(dedent(config_yaml)) or {}
@@ -295,7 +354,7 @@ def test_declarative_startup_sends_effective_yaml(
         resource={"attributes": [{"name": "service.name", "value": "yaml-opamp-test"}]},
     )
     splunk = config.setdefault("distribution", {}).setdefault("splunk", {})
-    splunk["opamp/development"] = {"endpoint": opamp_server.endpoint}
+    splunk["opamp/development"] = {"endpoint": opamp_server.endpoint, "polling_interval": 50}
     expected_report = {"otel_config_file": config_file, **(yaml.safe_load(dedent(report_yaml)) or {})}
 
     (tmp_path / config_file).write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -309,6 +368,8 @@ def test_declarative_startup_sends_effective_yaml(
         TRACE_ENDPOINT="http://alice:secret@%31%32%37.0.0.1:1/v1/traces?token=private value#fragment",
         INVALID_TRACE_ENDPOINT="fixture-user:placeholder@localhost:1/v1/traces",
     )
+    if sdk_disabled:
+        env["OTEL_SDK_DISABLED"] = "true"
     script = dedent("""\
         from opentelemetry.instrumentation.auto_instrumentation import initialize
         initialize(swallow_exceptions=False)
@@ -334,6 +395,11 @@ def test_declarative_startup_sends_effective_yaml(
             assert list(files) == [config_file]
             assert files[config_file].content_type == "application/yaml; vendor=splunk; v=1.0.0"
             assert yaml.safe_load(files[config_file].body) == expected_report
+
+            opamp_server.respond()
+            heartbeat = opamp_server.next_request().message
+            assert heartbeat.sequence_num == initial.sequence_num + 1
+            assert not heartbeat.HasField("effective_config")
         finally:
             opamp_server.finish_requests()
             try:

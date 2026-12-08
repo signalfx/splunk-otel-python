@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
+from threading import TIMEOUT_MAX
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
@@ -66,6 +67,9 @@ def configure_declarative_opamp(
     if type(polling_interval) is not int or polling_interval <= 0:
         _logger.warning("distribution.splunk.opamp/development.polling_interval must be a positive integer")
         return
+    if polling_interval > TIMEOUT_MAX * 1000:
+        _logger.warning("distribution.splunk.opamp/development.polling_interval exceeds the platform timeout limit")
+        return
 
     _start_opamp(
         resource,
@@ -107,10 +111,10 @@ def _build_declarative_report(
     return EffectiveConfigReport(config_file, _YAML_CONTENT_TYPE, yaml.safe_dump(report, sort_keys=False))
 
 
-# The pinned SDK has no public API for reading the installed exporters or their endpoints.
+# The pinned SDK has no public API for checking provider state or reading installed exporters.
 def _span_processor_report() -> list[dict]:
     provider = trace.get_tracer_provider()
-    if not isinstance(provider, TracerProvider):
+    if not isinstance(provider, TracerProvider) or provider._disabled:  # noqa: SLF001
         return []
     report = []
     for processor in getattr(provider._active_span_processor, "_span_processors", ()):  # noqa: SLF001
@@ -124,7 +128,7 @@ def _span_processor_report() -> list[dict]:
 
 def _metric_reader_report() -> list[dict]:
     provider = metrics.get_meter_provider()
-    if not isinstance(provider, MeterProvider):
+    if not isinstance(provider, MeterProvider) or provider._disabled:  # noqa: SLF001
         return []
     return [
         {"periodic": {"exporter": exporter}}
@@ -135,7 +139,7 @@ def _metric_reader_report() -> list[dict]:
 
 def _log_processor_report() -> list[dict]:
     provider = get_logger_provider()
-    if not isinstance(provider, LoggerProvider):
+    if not isinstance(provider, LoggerProvider) or provider._disabled:  # noqa: SLF001
         return []
     report = []
     for processor in getattr(provider._multi_log_record_processor, "_log_record_processors", ()):  # noqa: SLF001
