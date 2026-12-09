@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-from dataclasses import dataclass
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.version import __version__ as version
@@ -20,6 +19,7 @@ from splunk_otel.env import (
 )
 from splunk_otel.profile import (
     ProfilingContext,
+    ProfilingStartupResult,
     _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS,
     _get_profiling_logger,
     _start_continuous_profiling,
@@ -27,12 +27,6 @@ from splunk_otel.profile import (
 
 
 _logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ProfilingStartupResult:
-    continuous_interval_millis: int | None = None
-    snapshot_interval_millis: int | None = None
 
 
 def configure_environment_profiling(env: Env) -> ProfilingStartupResult:

@@ -25,7 +25,6 @@ from opentelemetry.sdk.environment_variables import (
 )
 from opentelemetry.sdk.resources import Resource
 
-from splunk_otel._environment_profiling import ProfilingStartupResult
 from splunk_otel.env import (
     Env,
     SPLUNK_OPAMP_ENABLED,
@@ -42,6 +41,7 @@ from splunk_otel.opamp import (
     build_effective_config_report,
     start_opamp,
 )
+from splunk_otel.profile import ProfilingStartupResult
 
 _PROFILING_DISABLED = ProfilingStartupResult()
 
@@ -64,8 +64,8 @@ class FakeAgent:
         self.started = True
 
 
-def parse_properties(content):
-    return dict(line.split("=", 1) for line in content.splitlines())
+def parse_properties(report):
+    return dict(line.split("=", 1) for line in report.body.splitlines())
 
 
 def test_start_opamp_returns_when_disabled(monkeypatch):
@@ -186,17 +186,18 @@ def test_start_opamp_logs_start_exception(monkeypatch, caplog):
 
 def test_start_agent_reports_effective_config_and_starts_agent():
     client = FakeClient()
+    report = build_effective_config_report(Env({}), _PROFILING_DISABLED)
 
     agent = _start_agent(
         5000,
-        f"{SPLUNK_PROFILER_ENABLED}=false",
+        report,
         client,
         agent_factory=FakeAgent,
     )
 
     assert client.effective_config_calls == [
         (
-            {"environment": f"{SPLUNK_PROFILER_ENABLED}=false"},
+            {"environment": report.body},
             "text/plain; format=properties; vendor=splunk; v=1.0.0",
         )
     ]

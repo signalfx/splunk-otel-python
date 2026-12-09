@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator, ValidationError, validators
 from opentelemetry import trace
-from opentelemetry._logs import Logger
+from opentelemetry._logs import Logger, NoOpLogger
 from opentelemetry.configuration import ConfigurationError
 from opentelemetry.configuration._conversion import _dict_to_dataclass
 from opentelemetry.configuration._logger_provider import create_logger_provider
@@ -25,6 +25,7 @@ from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 from splunk_otel._logging import log_exception
 from splunk_otel.callgraphs.span_processor import CallgraphsSpanProcessor, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS
 from splunk_otel.profile import (
+    ProfilingStartupResult,
     _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS,
     _get_profiling_logger,
     _start_continuous_profiling,
@@ -62,26 +63,38 @@ def _create_profiling_validator():
 _PROFILING_VALIDATOR = _create_profiling_validator()
 
 
-def _configure_declarative_profiling(distribution_config: dict | None, resource: Resource) -> None:
+def _configure_declarative_profiling(distribution_config: dict | None, resource: Resource) -> ProfilingStartupResult:
     _validate_profiling_config(distribution_config)
     profiling_config = _config_at(distribution_config, ("splunk", "profiling"))
     cpu_profiler_config = _profiling_mode_config(profiling_config, ("always_on", "cpu_profiler"))
     callgraphs_config = _profiling_mode_config(profiling_config, ("callgraphs",))
     if cpu_profiler_config is None and callgraphs_config is None:
-        return
+        return ProfilingStartupResult()
 
     if callgraphs_config is not None:
         tracer_provider = _configure_callgraphs_tracer_provider(resource)
 
-    logger_provider = _create_profiling_logger_provider(profiling_config, resource)
+    logger_provider, exporter_endpoint = _create_profiling_logger_provider(profiling_config, resource)
     logger = _get_profiling_logger(logger_provider)
+    continuous_interval = None
+    snapshot = None
     if cpu_profiler_config is not None:
-        _configure_declarative_continuous_profiling(cpu_profiler_config, resource=resource, logger=logger)
+        continuous_interval = _configure_declarative_continuous_profiling(
+            cpu_profiler_config, resource=resource, logger=logger
+        )
 
     if callgraphs_config is not None:
-        _configure_declarative_callgraph_profiling(
+        snapshot = _configure_declarative_callgraph_profiling(
             callgraphs_config, tracer_provider=tracer_provider, resource=resource, logger=logger
         )
+
+    snapshot_interval, snapshot_selection_probability = snapshot or (None, None)
+    return ProfilingStartupResult(
+        continuous_interval_millis=continuous_interval,
+        snapshot_interval_millis=snapshot_interval,
+        snapshot_selection_probability=snapshot_selection_probability,
+        profiling_exporter_endpoint=None if isinstance(logger, NoOpLogger) else exporter_endpoint,
+    )
 
 
 def _configure_callgraphs_tracer_provider(resource: Resource) -> SDKTracerProvider:
@@ -110,34 +123,40 @@ def _configure_callgraphs_tracer_provider(resource: Resource) -> SDKTracerProvid
 
 def _configure_declarative_continuous_profiling(
     cpu_profiler_config: dict, *, resource: Resource, logger: Logger
-) -> None:
+) -> int | None:
     try:
         interval_millis = cpu_profiler_config.get("sampling_interval", _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS)
         _start_continuous_profiling(resource=resource, interval_millis=interval_millis, logger=logger)
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure continuous profiling from declarative settings")
+        return None
+    return interval_millis
 
 
 def _configure_declarative_callgraph_profiling(
     callgraphs_config: dict, *, tracer_provider: SDKTracerProvider, resource: Resource, logger: Logger
-) -> None:
+) -> tuple[int, float] | None:
     try:
+        interval_millis = callgraphs_config.get("sampling_interval", _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS)
+        selection_probability = callgraphs_config.get(
+            "selection_probability", _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY
+        )
         processor = CallgraphsSpanProcessor(
             resource=resource,
             logger=logger,
-            sampling_interval=callgraphs_config.get("sampling_interval", _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS),
+            sampling_interval=interval_millis,
         )
         tracer_provider.add_span_processor(processor)
         # Stop sampling before the profiling exporter flushes at exit.
         atexit.register(processor.shutdown)
-        _configure_callgraphs_propagator(
-            callgraphs_config.get("selection_probability", _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY)
-        )
+        _configure_callgraphs_propagator(selection_probability)
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure snapshot profiling from declarative settings")
+        return None
+    return interval_millis, selection_probability
 
 
-def _create_profiling_logger_provider(profiling_config: dict, resource: Resource) -> LoggerProvider:
+def _create_profiling_logger_provider(profiling_config: dict, resource: Resource) -> tuple[LoggerProvider, str]:
     http_exporter_config = _config_at(profiling_config, ("exporter", "otlp_log_http"))
     default_endpoint = urljoin(otlp_http_logs.DEFAULT_ENDPOINT, otlp_http_logs.DEFAULT_LOGS_EXPORT_PATH)
     # Missing or null endpoints must use the SDK default rather than environment settings.
@@ -145,7 +164,7 @@ def _create_profiling_logger_provider(profiling_config: dict, resource: Resource
     http_exporter_config = {**http_exporter_config, "endpoint": endpoint}
     logger_provider_data = {"processors": [{"batch": {"exporter": {"otlp_http": http_exporter_config}}}]}
     logger_provider_config = _dict_to_dataclass(logger_provider_data, LoggerProviderConfig)
-    return create_logger_provider(logger_provider_config, resource)
+    return create_logger_provider(logger_provider_config, resource), endpoint
 
 
 def _config_at(config: dict | None, path: tuple[str, ...]) -> dict:

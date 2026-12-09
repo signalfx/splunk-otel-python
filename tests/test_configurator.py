@@ -18,6 +18,7 @@ from pathlib import Path
 import subprocess
 import sys
 from textwrap import dedent
+from threading import TIMEOUT_MAX
 
 import pytest
 from opentelemetry.configuration import ConfigurationError
@@ -30,21 +31,24 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 
 from splunk_otel.configurator import (
-    _configure_declarative_sdk,
     _create_declarative_resource,
     _declarative_server_timing_enabled,
     SplunkConfigurator,
 )
 
 
-def test_disabled_file_skips_sdk_setup(tmp_path, caplog):
+def test_disabled_file_skips_sdk_setup(tmp_path, caplog, monkeypatch):
     config_file = tmp_path / "config.yaml"
     config_file.write_text('file_format: "1.0"\ndisabled: true\n')
+    monkeypatch.setenv("OTEL_CONFIG_FILE", str(config_file))
+    monkeypatch.setattr(
+        "splunk_otel.configurator._configure_declarative_providers",
+        lambda *_args: pytest.fail("unexpected SDK setup"),
+    )
 
     with caplog.at_level(logging.WARNING):
-        config = _configure_declarative_sdk(str(config_file))
+        SplunkConfigurator().configure()
 
-    assert config is None
     assert "disabled=true" in caplog.text
 
 
@@ -88,12 +92,13 @@ def test_environment_configuration_does_not_import_file_configuration(enable_pro
     assert result.returncode == 0, result.stderr
 
 
-def test_invalid_file_fails_configuration(tmp_path):
+def test_invalid_file_fails_configuration(tmp_path, monkeypatch):
     config_file = tmp_path / "config.yaml"
     config_file.write_text('file_format: "1.0"\ndisabled: [\n')
+    monkeypatch.setenv("OTEL_CONFIG_FILE", str(config_file))
 
     with pytest.raises(ConfigurationError):
-        _configure_declarative_sdk(str(config_file))
+        SplunkConfigurator().configure()
 
 
 @pytest.mark.parametrize("mode", ["splunk", "preinstalled", "noop", "custom", "sdk"])
@@ -143,7 +148,7 @@ def test_environment_opamp_startup(mode):
             else:
                 assert attributes["service.name"] == "configured"
                 assert attributes["service.instance.id"] == "configured-instance"
-            assert dict(line.split("=", 1) for line in report.splitlines())["SPLUNK_PROFILER_ENABLED"] == "false"
+            assert dict(line.split("=", 1) for line in report.body.splitlines())["SPLUNK_PROFILER_ENABLED"] == "false"
     """)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env.update(
@@ -190,9 +195,9 @@ def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provi
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.sampling import ALWAYS_ON
-        from splunk_otel.configurator import _configure_declarative_sdk
+        from splunk_otel.configurator import SplunkConfigurator
 
-        existing_provider = sys.argv[2]
+        existing_provider = sys.argv[1]
         original = None
         if existing_provider == "sdk":
             original = TracerProvider(resource=Resource({"service.name": "existing-service"}), sampler=ALWAYS_ON)
@@ -207,7 +212,7 @@ def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provi
                 side_effect=AssertionError("Call graphs created a provider despite an incompatible global provider"),
             ):
                 try:
-                    _configure_declarative_sdk(sys.argv[1])
+                    SplunkConfigurator().configure()
                 except ConfigurationError as error:
                     assert "distribution.splunk.profiling.callgraphs" in str(error)
                     assert "already configured" in str(error)
@@ -215,7 +220,7 @@ def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provi
                     raise AssertionError("Call graphs accepted an incompatible tracer provider")
             assert trace.get_tracer_provider() is original
         else:
-            _configure_declarative_sdk(sys.argv[1])
+            SplunkConfigurator().configure()
             provider = trace.get_tracer_provider()
             assert isinstance(provider, TracerProvider)
             if original is not None:
@@ -229,9 +234,10 @@ def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provi
     """)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["OTEL_CONFIG_FILE"] = str(config_file)
     env["OTEL_TRACES_SAMPLER"] = "always_off"
     result = subprocess.run(
-        [sys.executable, "-c", script, str(config_file), existing_provider],
+        [sys.executable, "-c", script, existing_provider],
         env=env,
         capture_output=True,
         text=True,
@@ -282,25 +288,51 @@ def test_declarative_server_timing_reads_splunk_http_configuration():
     assert not _declarative_server_timing_enabled(config)
 
 
-@pytest.mark.parametrize("use_config_file", [False, True])
-def test_configurator_activates_environment_features_only_without_config_file(monkeypatch, use_config_file):
+@pytest.mark.parametrize(
+    ("distribution_yaml", "declarative_endpoint"),
+    [
+        pytest.param(None, None, id="environment"),
+        pytest.param("", None, id="declarative-without-opamp"),
+        pytest.param(
+            "distribution:\n  splunk:\n    opamp/development: {}\n",
+            "http://localhost:4320/v1/opamp",
+            id="declarative-default-endpoint",
+        ),
+        pytest.param(
+            "distribution:\n  splunk:\n    opamp/development: {endpoint: null}\n",
+            None,
+            id="declarative-invalid-endpoint",
+        ),
+        pytest.param(
+            "distribution:\n  splunk:\n    opamp/development:\n"
+            f"      polling_interval: {int(TIMEOUT_MAX * 1000) + 1}\n",
+            None,
+            id="declarative-oversized-polling-interval",
+        ),
+    ],
+)
+def test_configurator_starts_features_from_active_configuration(
+    monkeypatch, tmp_path, distribution_yaml, declarative_endpoint
+):
     enable_calls = []
     profiling_calls = []
-    opamp_calls = []
+    environment_opamp_calls = []
+    declarative_opamp_endpoints = []
     resource = Resource({"service.name": "test-service"})
     tracer_provider = TracerProvider(resource=resource, shutdown_on_exit=False)
     monkeypatch.setenv("SPLUNK_DB_TRACE_CONTEXT_PROPAGATION_ENABLED", "true")
-    if use_config_file:
-        monkeypatch.setenv("OTEL_CONFIG_FILE", "config.yaml")
+    monkeypatch.setenv("SPLUNK_OPAMP_ENABLED", "true")
+    monkeypatch.setenv("SPLUNK_OPAMP_ENDPOINT", "http://other-collector:4320/v1/opamp")
+    if distribution_yaml is not None:
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text('file_format: "1.0"\n' + distribution_yaml)
+        monkeypatch.setenv("OTEL_CONFIG_FILE", str(config_file))
+        monkeypatch.setattr("opentelemetry.configuration._propagator.configure_propagator", lambda _config: None)
     else:
         monkeypatch.delenv("OTEL_CONFIG_FILE", raising=False)
     monkeypatch.setattr(
         "opentelemetry.sdk._configuration._OTelSDKConfigurator._configure",
         lambda *_a, **_k: None,
-    )
-    monkeypatch.setattr(
-        "splunk_otel.configurator._configure_declarative_sdk",
-        lambda *_a, **_k: OpenTelemetryConfiguration(file_format="1.0"),
     )
     monkeypatch.setattr("splunk_otel.configurator.configure_logging_instrumentation", lambda _env: None)
     monkeypatch.setattr(
@@ -311,7 +343,11 @@ def test_configurator_activates_environment_features_only_without_config_file(mo
         lambda: tracer_provider,
     )
     monkeypatch.setattr(
-        "splunk_otel.configurator.start_opamp", lambda resource, **_kwargs: opamp_calls.append(resource)
+        "splunk_otel.configurator.start_opamp", lambda resource, **_kwargs: environment_opamp_calls.append(resource)
+    )
+    monkeypatch.setattr(
+        "splunk_otel._declarative_opamp._start_opamp",
+        lambda _resource, *, endpoint, **_kwargs: declarative_opamp_endpoints.append(endpoint),
     )
     monkeypatch.setattr(
         "splunk_otel.runtime.enable_postgresql_trace_context_propagation",
@@ -320,6 +356,7 @@ def test_configurator_activates_environment_features_only_without_config_file(mo
 
     SplunkConfigurator().configure()
 
-    assert enable_calls == ([] if use_config_file else [True])
-    assert profiling_calls == ([] if use_config_file else [True])
-    assert opamp_calls == ([] if use_config_file else [resource])
+    assert enable_calls == ([True] if distribution_yaml is None else [])
+    assert profiling_calls == ([True] if distribution_yaml is None else [])
+    assert environment_opamp_calls == ([resource] if distribution_yaml is None else [])
+    assert declarative_opamp_endpoints == ([declarative_endpoint] if declarative_endpoint is not None else [])
