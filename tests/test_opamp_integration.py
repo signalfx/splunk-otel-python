@@ -150,12 +150,23 @@ def opamp_agent_factory(opamp_server):
 
 
 _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
+_OTLP_PROVIDERS_YAML = dedent("""\
+    tracer_provider:
+      processors:
+        - simple: {exporter: {otlp_http: {}}}
+    meter_provider:
+      readers:
+        - periodic: {exporter: {otlp_http: {}}}
+    logger_provider:
+      processors:
+        - batch: {exporter: {otlp_http: {}}}
+""")
 
 
 @pytest.mark.parametrize(
-    ("config_yaml", "report_yaml", "expect_interval_warning", "sdk_disabled"),
+    ("config_yaml", "report_yaml", "expect_interval_warning", "env_overrides"),
     [
-        pytest.param("", "", False, False, id="no-exporters"),
+        pytest.param("", "", False, {}, id="no-exporters"),
         pytest.param(
             """\
             distribution:
@@ -178,7 +189,7 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                     selection_probability: 0.01
             """,
             False,
-            False,
+            {},
             id="profiling-only",
         ),
         pytest.param(
@@ -206,7 +217,7 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                       sampling_interval: 425
             """,
             False,
-            False,
+            {},
             id="continuous-profiling",
         ),
         pytest.param(
@@ -219,25 +230,11 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
             """,
             "",
             True,
-            False,
+            {},
             id="oversized-callgraphs",
         ),
         pytest.param(
-            """\
-            tracer_provider:
-              processors:
-                - simple: {exporter: {otlp_http: {}}}
-            meter_provider:
-              readers:
-                - periodic: {exporter: {otlp_http: {}}}
-            logger_provider:
-              processors:
-                - batch: {exporter: {otlp_http: {}}}
-            distribution:
-              splunk:
-                profiling:
-                  callgraphs: {}
-            """,
+            _OTLP_PROVIDERS_YAML + "distribution: {splunk: {profiling: {callgraphs: {}}}}\n",
             """\
             distribution:
               splunk:
@@ -247,8 +244,15 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                     selection_probability: 0.01
             """,
             False,
-            True,
+            {"OTEL_SDK_DISABLED": "true"},
             id="disabled-sdk",
+        ),
+        pytest.param(
+            _OTLP_PROVIDERS_YAML,
+            "",
+            False,
+            {"SPLUNK_TEST_PREINSTALL_APP_PROVIDERS": "true"},
+            id="application-providers",
         ),
         pytest.param(
             f"""\
@@ -339,13 +343,13 @@ _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
                     selection_probability: 0.01
             """,
             True,
-            False,
+            {},
             id="all-exporters",
         ),
     ],
 )
 def test_declarative_startup_sends_effective_yaml(
-    opamp_server, tmp_path, config_yaml, report_yaml, expect_interval_warning, sdk_disabled
+    opamp_server, tmp_path, config_yaml, report_yaml, expect_interval_warning, env_overrides
 ):
     config_file = "agent.yaml"
     config = yaml.safe_load(dedent(config_yaml)) or {}
@@ -368,10 +372,25 @@ def test_declarative_startup_sends_effective_yaml(
         TRACE_ENDPOINT="http://alice:secret@%31%32%37.0.0.1:1/v1/traces?token=private value#fragment",
         INVALID_TRACE_ENDPOINT="fixture-user:placeholder@localhost:1/v1/traces",
     )
-    if sdk_disabled:
-        env["OTEL_SDK_DISABLED"] = "true"
+    env.update(env_overrides)
     script = dedent("""\
+        import os
+
         from opentelemetry.instrumentation.auto_instrumentation import initialize
+
+        if os.environ.get("SPLUNK_TEST_PREINSTALL_APP_PROVIDERS") == "true":
+            from opentelemetry.configuration import load_config_file
+            from opentelemetry.configuration._logger_provider import configure_logger_provider
+            from opentelemetry.configuration._meter_provider import configure_meter_provider
+            from opentelemetry.configuration._tracer_provider import configure_tracer_provider
+            from opentelemetry.sdk.resources import Resource
+
+            app_config = load_config_file(os.environ["OTEL_CONFIG_FILE"])
+            app_resource = Resource({"service.name": "application-service"})
+            configure_tracer_provider(app_config.tracer_provider, app_resource)
+            configure_meter_provider(app_config.meter_provider, app_resource)
+            configure_logger_provider(app_config.logger_provider, app_resource)
+
         initialize(swallow_exceptions=False)
         input()
     """)

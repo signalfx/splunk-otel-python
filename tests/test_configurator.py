@@ -42,7 +42,7 @@ def test_disabled_file_skips_sdk_setup(tmp_path, caplog, monkeypatch):
     config_file.write_text('file_format: "1.0"\ndisabled: true\n')
     monkeypatch.setenv("OTEL_CONFIG_FILE", str(config_file))
     monkeypatch.setattr(
-        "opentelemetry.configuration._tracer_provider.configure_tracer_provider",
+        "splunk_otel.configurator._configure_declarative_providers",
         lambda *_args: pytest.fail("unexpected SDK setup"),
     )
 

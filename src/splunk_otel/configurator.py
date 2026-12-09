@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, TypeVar
 
 from opentelemetry import trace
 from opentelemetry.instrumentation.propagators import set_global_response_propagator
@@ -26,6 +27,7 @@ from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
+from splunk_otel._logging import log_exception
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import SPLUNK_TRACE_RESPONSE_HEADER_ENABLED, Env
 from splunk_otel.opamp import start_opamp
@@ -37,12 +39,25 @@ from splunk_otel.runtime import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from opentelemetry.configuration.models import OpenTelemetryConfiguration, Resource as ResourceConfig
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk.metrics import MeterProvider
 
 _logger = logging.getLogger(__name__)
 
 _DECLARATIVE_SERVICE_NAME_WARNING = """The service.name attribute is not set, which may make your service difficult to identify.
 Set your service name in the resource.attributes section of the OpenTelemetry configuration file."""
+
+_Provider = TypeVar("_Provider", bound="SDKTracerProvider | MeterProvider | LoggerProvider")
+
+
+@dataclass(frozen=True)
+class _DeclarativeProviders:
+    tracer: SDKTracerProvider | None
+    meter: MeterProvider | None
+    logger: LoggerProvider | None
 
 
 class SplunkConfigurator(_OTelSDKConfigurator):
@@ -72,10 +87,7 @@ class SplunkConfigurator(_OTelSDKConfigurator):
 
 def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
     from opentelemetry.configuration import load_config_file
-    from opentelemetry.configuration._logger_provider import configure_logger_provider
-    from opentelemetry.configuration._meter_provider import configure_meter_provider
     from opentelemetry.configuration._propagator import configure_propagator
-    from opentelemetry.configuration._tracer_provider import configure_tracer_provider
     from opentelemetry.configuration.instrumentation import configure_instrumentation
     from splunk_otel._declarative_profiling import _configure_declarative_profiling
 
@@ -92,9 +104,7 @@ def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
         return
 
     resource = _create_declarative_resource(config.resource)
-    configure_tracer_provider(config.tracer_provider, resource)
-    configure_meter_provider(config.meter_provider, resource)
-    configure_logger_provider(config.logger_provider, resource)
+    providers = _configure_declarative_providers(config, resource)
     configure_propagator(config.propagator)
     configure_instrumentation(config.instrumentation_development)
     profiling = _configure_declarative_profiling(config.distribution, resource)
@@ -102,7 +112,53 @@ def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
 
     from splunk_otel._declarative_opamp import configure_declarative_opamp
 
-    configure_declarative_opamp(resource, config_file=config_file, config=config, profiling=profiling)
+    configure_declarative_opamp(
+        resource, config_file=config_file, config=config, providers=providers, profiling=profiling
+    )
+
+
+def _configure_declarative_providers(config: OpenTelemetryConfiguration, resource: Resource) -> _DeclarativeProviders:
+    from opentelemetry import metrics
+    from opentelemetry._logs import get_logger_provider, set_logger_provider
+    from opentelemetry.configuration._logger_provider import create_logger_provider
+    from opentelemetry.configuration._meter_provider import create_meter_provider
+    from opentelemetry.configuration._tracer_provider import create_tracer_provider
+
+    tracer_provider = None
+    if config.tracer_provider is not None:
+        tracer_provider = _install_provider(
+            create_tracer_provider(config.tracer_provider, resource),
+            trace.set_tracer_provider,
+            trace.get_tracer_provider,
+        )
+    meter_provider = None
+    if config.meter_provider is not None:
+        meter_provider = _install_provider(
+            create_meter_provider(config.meter_provider, resource),
+            metrics.set_meter_provider,
+            metrics.get_meter_provider,
+        )
+    logger_provider = None
+    if config.logger_provider is not None:
+        logger_provider = _install_provider(
+            create_logger_provider(config.logger_provider, resource), set_logger_provider, get_logger_provider
+        )
+    return _DeclarativeProviders(tracer=tracer_provider, meter=meter_provider, logger=logger_provider)
+
+
+def _install_provider(
+    provider: _Provider, set_provider: Callable[[_Provider], None], get_provider: Callable[[], object]
+) -> _Provider | None:
+    set_provider(provider)
+    if get_provider() is provider:
+        return provider
+
+    # The SDK keeps the existing global provider. Shut down the unused one.
+    try:
+        provider.shutdown()
+    except Exception:  # noqa: BLE001
+        log_exception(_logger, "Failed to shut down an unused declarative provider")
+    return None
 
 
 def _configure_server_timing_and_logging(env: Env, *, server_timing_enabled: bool) -> None:

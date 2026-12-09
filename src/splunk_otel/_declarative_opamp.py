@@ -5,21 +5,17 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import partial
 from threading import TIMEOUT_MAX
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 import yaml
-from opentelemetry import metrics, trace
-from opentelemetry._logs import get_logger_provider
-from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import (
     BatchLogRecordProcessor,
     SimpleLogRecordProcessor,
 )
-from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from requests import PreparedRequest
 from requests.exceptions import RequestException
@@ -34,8 +30,12 @@ from splunk_otel.opamp import (
 
 if TYPE_CHECKING:
     from opentelemetry.configuration.models import OpenTelemetryConfiguration
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
 
+    from splunk_otel.configurator import _DeclarativeProviders
     from splunk_otel.profile import ProfilingStartupResult
 
 _logger = logging.getLogger(__name__)
@@ -49,6 +49,7 @@ def configure_declarative_opamp(
     *,
     config_file: str,
     config: OpenTelemetryConfiguration,
+    providers: _DeclarativeProviders,
     profiling: ProfilingStartupResult,
 ) -> None:
     splunk_config = (config.distribution or {}).get("splunk") or {}
@@ -75,22 +76,21 @@ def configure_declarative_opamp(
         resource,
         endpoint=endpoint,
         polling_interval_ms=polling_interval,
-        build_report=lambda: _build_declarative_report(config_file, config, profiling),
+        build_report=lambda: _build_declarative_report(config_file, providers, profiling),
     )
 
 
 def _build_declarative_report(
     config_file: str,
-    config: OpenTelemetryConfiguration,
+    providers: _DeclarativeProviders,
     profiling: ProfilingStartupResult,
 ) -> EffectiveConfigReport:
     report: dict[str, object] = {"otel_config_file": config_file}
-    # A provider omitted from the file can still be installed by application code.
-    if config.tracer_provider is not None and (span_processors := _span_processor_report()):
+    if span_processors := _span_processor_report(providers.tracer):
         report["tracer_provider"] = {"processors": span_processors}
-    if config.meter_provider is not None and (metric_readers := _metric_reader_report()):
+    if metric_readers := _metric_reader_report(providers.meter):
         report["meter_provider"] = {"readers": metric_readers}
-    if config.logger_provider is not None and (log_processors := _log_processor_report()):
+    if log_processors := _log_processor_report(providers.logger):
         report["logger_provider"] = {"processors": log_processors}
 
     profiling_report: dict[str, object] = {}
@@ -112,9 +112,8 @@ def _build_declarative_report(
 
 
 # The pinned SDK has no public API for checking provider state or reading installed exporters.
-def _span_processor_report() -> list[dict]:
-    provider = trace.get_tracer_provider()
-    if not isinstance(provider, TracerProvider) or provider._disabled:  # noqa: SLF001
+def _span_processor_report(provider: TracerProvider | None) -> list[dict]:
+    if provider is None or provider._disabled:  # noqa: SLF001
         return []
     report = []
     for processor in getattr(provider._active_span_processor, "_span_processors", ()):  # noqa: SLF001
@@ -126,9 +125,8 @@ def _span_processor_report() -> list[dict]:
     return report
 
 
-def _metric_reader_report() -> list[dict]:
-    provider = metrics.get_meter_provider()
-    if not isinstance(provider, MeterProvider) or provider._disabled:  # noqa: SLF001
+def _metric_reader_report(provider: MeterProvider | None) -> list[dict]:
+    if provider is None or provider._disabled:  # noqa: SLF001
         return []
     return [
         {"periodic": {"exporter": exporter}}
@@ -137,9 +135,8 @@ def _metric_reader_report() -> list[dict]:
     ]
 
 
-def _log_processor_report() -> list[dict]:
-    provider = get_logger_provider()
-    if not isinstance(provider, LoggerProvider) or provider._disabled:  # noqa: SLF001
+def _log_processor_report(provider: LoggerProvider | None) -> list[dict]:
+    if provider is None or provider._disabled:  # noqa: SLF001
         return []
     report = []
     for processor in getattr(provider._multi_log_record_processor, "_log_record_processors", ()):  # noqa: SLF001
@@ -158,17 +155,16 @@ def _exporter_report(exporter: object) -> dict[str, dict[str, str]] | None:
     exporter_module = type(exporter).__module__
     if exporter_module.startswith("opentelemetry.exporter.otlp.proto.http."):
         protocol = "otlp_http"
+        sanitize = _http_endpoint_for_reporting
     elif exporter_module.startswith("opentelemetry.exporter.otlp.proto.grpc."):
         protocol = "otlp_grpc"
+        sanitize = partial(_grpc_endpoint_for_reporting, insecure=getattr(exporter, "_insecure", False))
     else:
         return None
     endpoint = getattr(exporter, "_endpoint", None)
     if not isinstance(endpoint, str) or not endpoint:
         return None
-    if protocol == "otlp_http":
-        reported_endpoint = _http_endpoint_for_reporting(endpoint)
-    else:
-        reported_endpoint = _grpc_endpoint_for_reporting(endpoint, insecure=getattr(exporter, "_insecure", False))
+    reported_endpoint = sanitize(endpoint)
     return {protocol: {"endpoint": reported_endpoint}} if reported_endpoint is not None else None
 
 
