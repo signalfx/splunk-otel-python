@@ -18,6 +18,7 @@ import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from threading import TIMEOUT_MAX
 from typing import TYPE_CHECKING
 
 from opentelemetry._opamp.agent import OpAMPAgent
@@ -47,6 +48,7 @@ from splunk_otel.env import (
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
+    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
 )
 from splunk_otel.profile import _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS
 
@@ -198,11 +200,21 @@ def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -
         ),
         (
             _SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL,
-            str(snapshot_interval if snapshot_interval is not None else _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS),
+            _reported_sampling_interval(
+                env,
+                SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
+                _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS,
+                applied_interval=snapshot_interval,
+            ),
         ),
         (
             SPLUNK_PROFILER_CALL_STACK_INTERVAL,
-            str(continuous_interval if continuous_interval is not None else _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS),
+            _reported_sampling_interval(
+                env,
+                SPLUNK_PROFILER_CALL_STACK_INTERVAL,
+                _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS,
+                applied_interval=continuous_interval,
+            ),
         ),
         (_OTEL_CONFIG_FILE, "null"),
         (_OTEL_EXPERIMENTAL_CONFIG_FILE, "null"),
@@ -212,6 +224,22 @@ def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -
         content_type=_CONFIG_CONTENT_TYPE,
         body="\n".join(f"{key}={value}" for key, value in values),
     )
+
+
+def _reported_sampling_interval(env: Env, key: str, default: int, *, applied_interval: int | None) -> int:
+    # OpAMP builds the first report after profiler setup. An applied interval
+    # of None means the profiler was disabled or setup failed.
+    if applied_interval is not None:
+        return applied_interval
+
+    # Reporting does not need to log the raw value of an invalid environment setting.
+    try:
+        configured_interval = int(env.getval(key, str(default)))
+    except ValueError:
+        return default
+    if 0 <= configured_interval <= TIMEOUT_MAX * 1000:
+        return configured_interval
+    return default
 
 
 def _build_client(

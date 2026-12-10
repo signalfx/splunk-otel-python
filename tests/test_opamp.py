@@ -14,6 +14,7 @@
 
 import logging
 
+import pytest
 from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER
 from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -33,6 +34,7 @@ from splunk_otel.env import (
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
+    SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
 )
 from splunk_otel.opamp import (
     _build_client,
@@ -307,13 +309,41 @@ def test_effective_config_report_uses_defaults():
 
 def test_effective_config_report_uses_applied_profiling_settings():
     profiling = ProfilingStartupResult(continuous_interval_millis=500, snapshot_interval_millis=25)
+    env = Env({SPLUNK_PROFILER_CALL_STACK_INTERVAL: "750", SPLUNK_SNAPSHOT_SAMPLING_INTERVAL: "17"})
 
-    report = parse_properties(build_effective_config_report(Env({}), profiling))
+    report = parse_properties(build_effective_config_report(env, profiling))
 
     assert report[SPLUNK_PROFILER_ENABLED] == "true"
     assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == "500"
     assert report[SPLUNK_SNAPSHOT_PROFILER_ENABLED] == "true"
     assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "25"
+
+
+@pytest.mark.parametrize(
+    ("continuous_interval", "snapshot_interval", "reported_continuous_interval", "reported_snapshot_interval"),
+    [
+        ("0", "0", "0", "0"),
+        ("invalid\nSPLUNK_PROFILER_ENABLED=true", "-1", "1000", "10"),
+        (str(10**400), str(10**400), "1000", "10"),
+    ],
+    ids=["zero", "invalid", "above-platform-limit"],
+)
+def test_effective_config_report_handles_zero_and_invalid_intervals(
+    continuous_interval, snapshot_interval, reported_continuous_interval, reported_snapshot_interval
+):
+    env = Env(
+        {
+            SPLUNK_PROFILER_CALL_STACK_INTERVAL: continuous_interval,
+            SPLUNK_SNAPSHOT_SAMPLING_INTERVAL: snapshot_interval,
+        }
+    )
+
+    report = parse_properties(build_effective_config_report(env, _PROFILING_DISABLED))
+
+    assert report[SPLUNK_PROFILER_ENABLED] == "false"
+    assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == reported_continuous_interval
+    assert report[SPLUNK_SNAPSHOT_PROFILER_ENABLED] == "false"
+    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == reported_snapshot_interval
 
 
 def test_effective_config_report_uses_signal_specific_endpoints():

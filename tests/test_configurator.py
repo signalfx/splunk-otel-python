@@ -148,7 +148,9 @@ def test_environment_opamp_startup(mode):
             else:
                 assert attributes["service.name"] == "configured"
                 assert attributes["service.instance.id"] == "configured-instance"
-            assert dict(line.split("=", 1) for line in report.body.splitlines())["SPLUNK_PROFILER_ENABLED"] == "false"
+            settings = dict(line.split("=", 1) for line in report.body.splitlines())
+            assert settings["SPLUNK_PROFILER_ENABLED"] == "false"
+            assert settings["SPLUNK_PROFILER_CALL_STACK_INTERVAL"] == "750"
     """)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env.update(
@@ -159,6 +161,7 @@ def test_environment_opamp_startup(mode):
         OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="logging",
         SPLUNK_OPAMP_ENABLED="true",
         SPLUNK_PROFILER_ENABLED="true",
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL="750",
     )
     result = subprocess.run(
         [sys.executable, "-c", script, mode],
