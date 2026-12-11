@@ -28,11 +28,19 @@ opentelemetry-instrument python app.py
 |---------------------------------------|---------------------------------------------|--------------------------------------------------------------------------------------|
 | `SPLUNK_PROFILER_ENABLED`             | `false`                                     | Set to `true` to enable continuous profiling.                                        |
 | `SPLUNK_PROFILER_CALL_STACK_INTERVAL` | `1000`                                      | How often (in milliseconds) to collect a stack sample from all threads.              |
-| `SPLUNK_PROFILER_LOGS_ENDPOINT`       | _(uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`)_ | Override the endpoint where profiling data is sent. Applies to both profiling modes. |
+| `SPLUNK_PROFILER_LOGS_ENDPOINT`       | _(uses the application logs exporter)_     | Override the OTLP endpoint for profile logs in both profiling modes.                 |
 
 Use a positive sampling interval for both continuous and snapshot profiling.
 If the interval is zero or negative, the agent logs an error and leaves that
 profiler disabled.
+
+During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
+profile exporter when the SDK configures an OTLP logs exporter and enables the
+profiling logger. The profile exporter uses the SDK's OTLP settings with the
+profiling endpoint and owns its transport. If an OTLP/HTTP exporter uses a
+supplied session or transport, including a session from a credential provider,
+profiles use the application logs exporter. Manual `start_profiling()` uses the
+application's existing logger.
 
 ### YAML configuration
 
@@ -115,7 +123,7 @@ opentelemetry-instrument python app.py
 | `SPLUNK_SNAPSHOT_PROFILER_ENABLED`      | `false`                                     | Set to `true` to enable call graph profiling.                                                 |
 | `SPLUNK_SNAPSHOT_SELECTION_PROBABILITY` | `0.01`                                      | Fraction of traces to profile, as a float between `0.0` and `1.0`. `0.01` means 1% of traces. |
 | `SPLUNK_SNAPSHOT_SAMPLING_INTERVAL`     | `10`                                        | How often (in milliseconds) to collect a stack sample during an active profiled trace.        |
-| `SPLUNK_PROFILER_LOGS_ENDPOINT`         | _(uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`)_ | Override the endpoint where profiling data is sent. Applies to both profiling modes.          |
+| `SPLUNK_PROFILER_LOGS_ENDPOINT`         | _(uses the application logs exporter)_     | Override the OTLP endpoint for profile logs in both profiling modes.                         |
 
 ### YAML configuration
 

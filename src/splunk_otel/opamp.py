@@ -47,6 +47,7 @@ from splunk_otel.env import (
     SPLUNK_OPAMP_POLLING_INTERVAL,
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_PROFILER_ENABLED,
+    SPLUNK_PROFILER_LOGS_ENDPOINT,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
 )
@@ -219,6 +220,8 @@ def build_effective_config_report(env: Env, profiling: ProfilingStartupResult) -
         (_OTEL_CONFIG_FILE, "null"),
         (_OTEL_EXPERIMENTAL_CONFIG_FILE, "null"),
     )
+    if profile_endpoint := _sanitize_endpoint_for_reporting(profiling.profiling_exporter_endpoint or ""):
+        values += ((SPLUNK_PROFILER_LOGS_ENDPOINT, profile_endpoint),)
     return EffectiveConfigReport(
         filename=_CONFIG_FILENAME,
         content_type=_CONFIG_CONTENT_TYPE,
