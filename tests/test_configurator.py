@@ -176,6 +176,56 @@ def test_environment_opamp_startup(mode):
         assert "profiler failed to start" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("enabled", "interval", "probability", "expected_selection"),
+    [
+        pytest.param("true", "17", "1", "highest", id="enabled"),
+        pytest.param("true", "17", "0", "off", id="custom-probability"),
+        pytest.param("true", "0", "1", "", id="invalid-interval"),
+        pytest.param("false", "17", "1", "", id="disabled"),
+    ],
+)
+def test_environment_snapshot_selection_depends_on_profiler_setup(enabled, interval, probability, expected_selection):
+    script = dedent("""
+        import sys
+        from opentelemetry.instrumentation.auto_instrumentation import initialize
+        from opentelemetry.propagate import extract, inject
+
+        initialize(swallow_exceptions=False)
+        key = "splunk.trace.snapshot.volume"
+        expected_selection = sys.argv[1]
+
+        for incoming in ("", "highest", "off"):
+            carrier = {"baggage": f"{key}={incoming}"} if incoming else {}
+            outgoing = {}
+            inject(outgoing, context=extract(carrier))
+            expected = incoming or expected_selection
+            assert outgoing.get("baggage") == (f"{key}={expected}" if expected else None), outgoing
+    """)
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+        OTEL_SERVICE_NAME="snapshot-selection-test",
+        OTEL_PROPAGATORS="tracecontext,baggage",
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_LOGS_EXPORTER="none",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
+        SPLUNK_SNAPSHOT_PROFILER_ENABLED=enabled,
+        SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=interval,
+        SPLUNK_SNAPSHOT_SELECTION_PROBABILITY=probability,
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script, expected_selection],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("existing_provider", ["none", "sdk", "noop"])
 def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provider):
     config_file = tmp_path / "callgraphs.yaml"

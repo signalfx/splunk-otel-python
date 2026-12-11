@@ -5,6 +5,7 @@ import pytest
 from opentelemetry import trace
 from opentelemetry._logs import NoOpLoggerProvider
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
+from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.configuration import ConfigurationError
 from opentelemetry.sdk.resources import Resource
@@ -383,6 +384,23 @@ def test_environment_profiling_rejects_nonpositive_intervals(monkeypatch, caplog
 
     assert profiling == profile.ProfilingStartupResult()
     assert caplog.text.count("Profiling sampling interval must be positive") == 2
+
+
+@pytest.mark.parametrize(
+    ("enabled", "expected_probabilities"),
+    [pytest.param("true", [0.5], id="replace"), pytest.param("false", [], id="remove")],
+)
+@pytest.mark.usefixtures("tracer_provider")
+def test_environment_snapshot_setup_updates_existing_selector(enabled, expected_probabilities):
+    set_global_textmap(CompositePropagator([CallgraphsPropagator()]))
+    env = Env({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": enabled, "SPLUNK_SNAPSHOT_SELECTION_PROBABILITY": "0.5"})
+
+    configure_environment_profiling(env)
+
+    propagators = get_global_textmap()._propagators  # noqa: SLF001
+    assert [
+        p.selection_probability for p in propagators if isinstance(p, CallgraphsPropagator)
+    ] == expected_probabilities
 
 
 def test_public_start_returns_none_when_resource_setup_fails(monkeypatch, caplog):
