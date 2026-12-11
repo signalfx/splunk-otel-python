@@ -386,17 +386,36 @@ def test_environment_profiling_rejects_nonpositive_intervals(monkeypatch, caplog
     assert caplog.text.count("Profiling sampling interval must be positive") == 2
 
 
-@pytest.mark.parametrize(
-    ("enabled", "expected_probabilities"),
-    [pytest.param("true", [0.5], id="replace"), pytest.param("false", [], id="remove")],
-)
 @pytest.mark.usefixtures("tracer_provider")
-def test_environment_snapshot_setup_updates_existing_selector(enabled, expected_probabilities):
+def test_disabled_environment_snapshot_leaves_global_propagator_in_place():
+    propagator = CompositePropagator([])
+    set_global_textmap(propagator)
+
+    configure_environment_profiling(Env({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": "false"}))
+
+    assert get_global_textmap() is propagator
+
+
+@pytest.mark.parametrize(
+    ("enabled", "probability", "expected_probabilities"),
+    [
+        pytest.param("true", "0.5", [0.5], id="replace"),
+        pytest.param("false", "0.5", [], id="remove"),
+        pytest.param("true", "1.5", [], id="invalid-probability"),
+    ],
+)
+def test_environment_snapshot_setup_updates_existing_selector(
+    monkeypatch, tracer_provider, enabled, probability, expected_probabilities
+):
     set_global_textmap(CompositePropagator([CallgraphsPropagator()]))
-    env = Env({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": enabled, "SPLUNK_SNAPSHOT_SELECTION_PROBABILITY": "0.5"})
+    processors = []
+    monkeypatch.setattr(tracer_provider, "add_span_processor", processors.append)
+    env = Env({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": enabled, "SPLUNK_SNAPSHOT_SELECTION_PROBABILITY": probability})
 
-    configure_environment_profiling(env)
+    profiling = configure_environment_profiling(env)
 
+    assert profiling.snapshot_interval_millis == (10 if expected_probabilities else None)
+    assert len(processors) == len(expected_probabilities)
     propagators = get_global_textmap()._propagators  # noqa: SLF001
     assert [
         p.selection_probability for p in propagators if isinstance(p, CallgraphsPropagator)

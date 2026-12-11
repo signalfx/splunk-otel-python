@@ -348,9 +348,7 @@ def test_exit_flushes_final_profile_after_sampling_stops(monkeypatch, profiling_
         monkeypatch.setattr(
             "splunk_otel._declarative_profiling._get_profiling_logger", lambda _provider: FakeProfilingLogger()
         )
-        monkeypatch.setattr(
-            "splunk_otel._declarative_profiling._configure_callgraphs_propagator", lambda _probability: None
-        )
+        monkeypatch.setattr("splunk_otel._declarative_profiling._set_global_snapshot_selector", lambda _selector: None)
         _configure_declarative_profiling({"splunk": {"profiling": {"callgraphs": {"sampling_interval": 1}}}}, resource)
         assert tracer_provider is not None
         active_spans.enter_context(

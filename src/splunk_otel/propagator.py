@@ -32,15 +32,15 @@ _SPLUNK_TRACE_SNAPSHOT_VOLUME = "splunk.trace.snapshot.volume"
 _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY = 0.01
 
 
-def _configure_callgraphs_propagator(selection_probability: float | None) -> None:
+def _set_global_snapshot_selector(selector: "CallgraphsPropagator | None") -> None:
     current = get_global_textmap()
-    if isinstance(current, CompositePropagator):
-        propagators = [p for p in current._propagators if not isinstance(p, CallgraphsPropagator)]  # noqa SLF001
-    else:
-        propagators = [current]
-    if selection_probability is not None:
+    existing = current._propagators if isinstance(current, CompositePropagator) else (current,)  # noqa: SLF001
+    propagators = [p for p in existing if not isinstance(p, CallgraphsPropagator)]
+    if selector is None and len(propagators) == len(existing):
+        return
+    if selector is not None:
         # Read the incoming trace and baggage before making a local selection.
-        propagators.append(CallgraphsPropagator(selection_probability))
+        propagators.append(selector)
     set_global_textmap(CompositePropagator(propagators))
 
 

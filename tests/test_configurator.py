@@ -182,6 +182,7 @@ def test_environment_opamp_startup(mode):
         pytest.param("true", "17", "1", "highest", id="enabled"),
         pytest.param("true", "17", "0", "off", id="custom-probability"),
         pytest.param("true", "0", "1", "", id="invalid-interval"),
+        pytest.param("true", "17", "1.5", "", id="invalid-probability"),
         pytest.param("false", "17", "1", "", id="disabled"),
     ],
 )
