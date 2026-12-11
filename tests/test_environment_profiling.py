@@ -46,7 +46,7 @@ class TestEnvironmentSnapshotProfiling:
 
         assert profiling.snapshot_interval_millis == 10
         mk_resource.assert_called_once_with("test-service")
-        get_profiling_logger.assert_called_once_with()
+        get_profiling_logger.assert_called_once_with(None)
         mock_processor.assert_called_once_with(mk_resource.return_value, get_profiling_logger.return_value, 10)
         mock_trace.get_tracer_provider.return_value.add_span_processor.assert_called_once_with(
             mock_processor.return_value
