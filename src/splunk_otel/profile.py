@@ -58,7 +58,6 @@ class ProfilingContext:
         stacktrace_filter: Callable[[list[dict], dict], list[dict]] | None = None,
         instrumentation_source: Literal["continuous", "snapshot"] | None = "continuous",
     ) -> None:
-        start_thread_context_tracking()
         scraper = _ProfileScraper(
             resource,
             _thread_states,
@@ -68,6 +67,7 @@ class ProfilingContext:
             instrumentation_source=instrumentation_source,
         )
         self._timer: _IntervalTimer = _IntervalTimer(interval_millis, scraper.tick)
+        start_thread_context_tracking()
 
     def start(self) -> None:
         try:
@@ -265,6 +265,10 @@ def _pb_profile_to_str(pb_profile) -> str:
 
 class _IntervalTimer:
     def __init__(self, interval_millis, target):
+        if interval_millis <= 0:
+            message = "Profiling sampling interval must be positive"
+            raise ValueError(message)
+
         self.interval_seconds = interval_millis / 1e3
         if self.interval_seconds > threading.TIMEOUT_MAX:
             message = "Profiling sampling interval exceeds the platform timeout limit"

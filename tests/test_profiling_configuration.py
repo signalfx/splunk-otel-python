@@ -363,6 +363,28 @@ def test_environment_startup_only_starts_continuous_profiling_when_enabled(profi
         assert context.interval_millis == 250
 
 
+@pytest.mark.parametrize("interval", ["0", "-1"])
+@pytest.mark.usefixtures("tracer_provider")
+def test_environment_profiling_rejects_nonpositive_intervals(monkeypatch, caplog, interval):
+    def _unexpected_sampler_start(_timer):
+        pytest.fail("A sampler started with a nonpositive interval")
+
+    monkeypatch.setattr("splunk_otel.profile._IntervalTimer.start", _unexpected_sampler_start)
+    env = Env(
+        {
+            "SPLUNK_PROFILER_ENABLED": "true",
+            "SPLUNK_PROFILER_CALL_STACK_INTERVAL": interval,
+            "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
+            "SPLUNK_SNAPSHOT_SAMPLING_INTERVAL": interval,
+        }
+    )
+
+    profiling = configure_environment_profiling(env)
+
+    assert profiling == profile.ProfilingStartupResult()
+    assert caplog.text.count("Profiling sampling interval must be positive") == 2
+
+
 def test_public_start_returns_none_when_resource_setup_fails(monkeypatch, caplog):
     def _fake_profiling_resource(_service_name):
         message = "resource setup failed"

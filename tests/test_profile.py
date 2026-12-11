@@ -197,7 +197,7 @@ def test_interval_timer_stop_or_resume_during_pause(monkeypatch, pause_state, pa
         else:
             timer.pause_after(0)
 
-    timer = _IntervalTimer(0, _fake_sample)
+    timer = _IntervalTimer(1, _fake_sample)
     wakeup_clear = timer.wakeup_event.clear
     wakeup_wait = timer.wakeup_event.wait
     wakeup_set = timer.wakeup_event.set
