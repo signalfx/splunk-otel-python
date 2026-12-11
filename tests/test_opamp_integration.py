@@ -149,6 +149,18 @@ def opamp_agent_factory(opamp_server):
                 atexit.unregister(agent.stop)
 
 
+def _finish_instrumented_process(process: subprocess.Popen[str], opamp_server: _OpAMPServer) -> str:
+    opamp_server.finish_requests()
+    try:
+        stdout, stderr = process.communicate(input="\n", timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise
+    assert process.returncode == 0, f"{stdout}\n{stderr}"
+    return stderr
+
+
 _OVERSIZED_PROFILING_INTERVAL = (math.ceil(TIMEOUT_MAX) + 1) * 1000
 _OTLP_PROVIDERS_YAML = dedent("""\
     tracer_provider:
@@ -420,17 +432,52 @@ def test_declarative_startup_sends_effective_yaml(
             assert heartbeat.sequence_num == initial.sequence_num + 1
             assert not heartbeat.HasField("effective_config")
         finally:
-            opamp_server.finish_requests()
-            try:
-                stdout, stderr = process.communicate(input="\n", timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
-                raise
-            assert process.returncode == 0, f"{stdout}\n{stderr}"
+            stderr = _finish_instrumented_process(process, opamp_server)
 
     if expect_interval_warning:
         assert "Profiling sampling interval exceeds the platform timeout limit" in stderr
+
+
+def test_environment_startup_reports_configured_intervals_for_disabled_profilers(opamp_server):
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(splunk_otel.__file__).resolve().parents[1]),
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_LOGS_EXPORTER="none",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
+        SPLUNK_OPAMP_ENABLED="true",
+        SPLUNK_OPAMP_ENDPOINT=opamp_server.endpoint,
+        SPLUNK_PROFILER_ENABLED="false",
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL="750",
+        SPLUNK_SNAPSHOT_PROFILER_ENABLED="false",
+        SPLUNK_SNAPSHOT_SAMPLING_INTERVAL="17",
+    )
+    script = dedent("""\
+        from opentelemetry.instrumentation.auto_instrumentation import initialize
+
+        initialize(swallow_exceptions=False)
+        input()
+    """)
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            initial = opamp_server.next_request().message
+        finally:
+            _finish_instrumented_process(process, opamp_server)
+
+    config_file = initial.effective_config.config_map.config_map["environment"]
+    report = dict(line.split("=", 1) for line in config_file.body.decode().splitlines())
+    assert report["SPLUNK_PROFILER_ENABLED"] == "false"
+    assert report["SPLUNK_PROFILER_CALL_STACK_INTERVAL"] == "750"
+    assert report["SPLUNK_SNAPSHOT_PROFILER_ENABLED"] == "false"
+    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "17"
 
 
 def test_initial_state_retries_beyond_retry_limit_before_sending_heartbeats(opamp_server, opamp_agent_factory):

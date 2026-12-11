@@ -6,7 +6,10 @@ settings. Agents connected to Splunk Observability Cloud appear on the Fleet
 Management page.
 
 OpAMP support is provisional. Remote configuration is not supported yet.
-The first report reflects the profiling settings that took effect at startup.
+The first environment-based report shows which profilers started. For each
+profiler that started, it reports the applied sampling interval. If a
+profiler is disabled or fails to start, it reports the configured interval
+when valid and the default when the setting is missing or invalid.
 The YAML report lists active OTLP exporter endpoints, including the dedicated
 profiling exporter, and omits disabled profilers.
 
