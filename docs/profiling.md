@@ -34,9 +34,13 @@ Use a positive sampling interval for both continuous and snapshot profiling.
 If the interval is zero or negative, the agent logs an error and leaves that
 profiler disabled.
 
-When you set `SPLUNK_PROFILER_LOGS_ENDPOINT`, a dedicated exporter sends profile
-logs to that endpoint using the configured OTLP logs transport and settings.
-Application logs continue to use their own exporter settings.
+During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
+profile exporter when the SDK configures an OTLP logs exporter and enables the
+profiling logger. The profile exporter uses the SDK's OTLP settings with the
+profiling endpoint and owns its transport. If an OTLP/HTTP exporter uses a
+supplied session or transport, including a session from a credential provider,
+profiles use the application logs exporter. Manual `start_profiling()` uses the
+application's existing logger.
 
 ### YAML configuration
 

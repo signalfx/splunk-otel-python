@@ -439,14 +439,16 @@ def test_declarative_startup_sends_effective_yaml(
 
 
 @pytest.mark.parametrize(
-    ("profilers_enabled", "configured_intervals", "expected_intervals"),
+    ("profilers_enabled", "configured_intervals", "expected_intervals", "logs_exporter", "expected_snapshot_enabled"),
     [
-        pytest.param("false", ("750", "17"), ("750", "17"), id="disabled"),
-        pytest.param("true", ("0", "0"), ("1000", "10"), id="zero-intervals"),
+        pytest.param("false", ("750", "17"), ("750", "17"), "otlp", "false", id="disabled"),
+        pytest.param("true", ("0", "0"), ("1000", "10"), "otlp", "false", id="zero-intervals"),
+        pytest.param("true", ("0", "17"), ("1000", "17"), "otlp", "true", id="dedicated-exporter"),
+        pytest.param("true", ("0", "17"), ("1000", "17"), "none", "true", id="otlp-disabled"),
     ],
 )
-def test_environment_startup_reports_intervals_for_disabled_profilers(
-    opamp_server, profilers_enabled, configured_intervals, expected_intervals
+def test_environment_startup_reports_effective_profiling_settings(
+    opamp_server, profilers_enabled, configured_intervals, expected_intervals, logs_exporter, expected_snapshot_enabled
 ):
     continuous_interval, snapshot_interval = configured_intervals
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
@@ -454,12 +456,16 @@ def test_environment_startup_reports_intervals_for_disabled_profilers(
         PYTHONPATH=str(Path(splunk_otel.__file__).resolve().parents[1]),
         OTEL_TRACES_EXPORTER="none",
         OTEL_METRICS_EXPORTER="none",
-        OTEL_LOGS_EXPORTER="none",
+        OTEL_LOGS_EXPORTER=logs_exporter,
+        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL="http/protobuf",
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="http://127.0.0.1:1/application",
+        OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED="false",
         OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
         SPLUNK_OPAMP_ENABLED="true",
         SPLUNK_OPAMP_ENDPOINT=opamp_server.endpoint,
         SPLUNK_PROFILER_ENABLED=profilers_enabled,
         SPLUNK_PROFILER_CALL_STACK_INTERVAL=continuous_interval,
+        SPLUNK_PROFILER_LOGS_ENDPOINT="http://user:example@127.0.0.1:2/profiling?key=example#fragment",
         SPLUNK_SNAPSHOT_PROFILER_ENABLED=profilers_enabled,
         SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=snapshot_interval,
     )
@@ -485,11 +491,16 @@ def test_environment_startup_reports_intervals_for_disabled_profilers(
     config_file = initial.effective_config.config_map.config_map["environment"]
     report = dict(line.split("=", 1) for line in config_file.body.decode().splitlines())
     assert report["SPLUNK_PROFILER_ENABLED"] == "false"
-    assert report["SPLUNK_SNAPSHOT_PROFILER_ENABLED"] == "false"
+    assert report["SPLUNK_SNAPSHOT_PROFILER_ENABLED"] == expected_snapshot_enabled
     assert (
         report["SPLUNK_PROFILER_CALL_STACK_INTERVAL"],
         report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"],
     ) == expected_intervals
+    assert report["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "http://127.0.0.1:1/application"
+    if expected_snapshot_enabled == "true" and logs_exporter == "otlp":
+        assert report["SPLUNK_PROFILER_LOGS_ENDPOINT"] == "http://127.0.0.1:2/profiling"
+    else:
+        assert "SPLUNK_PROFILER_LOGS_ENDPOINT" not in report
 
 
 def test_initial_state_retries_beyond_retry_limit_before_sending_heartbeats(opamp_server, opamp_agent_factory):

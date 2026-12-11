@@ -390,7 +390,7 @@ def test_configurator_starts_features_from_active_configuration(
     )
     monkeypatch.setattr("splunk_otel.configurator.configure_logging_instrumentation", lambda _env: None)
     monkeypatch.setattr(
-        "splunk_otel.configurator.configure_environment_profiling", lambda _env: profiling_calls.append(True)
+        "splunk_otel.configurator.configure_environment_profiling", lambda _env, **_kwargs: profiling_calls.append(True)
     )
     monkeypatch.setattr(
         "splunk_otel.configurator.trace.get_tracer_provider",

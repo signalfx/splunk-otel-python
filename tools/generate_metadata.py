@@ -176,7 +176,7 @@ SETTINGS: list[dict[str, str]] = [
     {
         "property": "otel.exporter.otlp.logs.endpoint",
         "env": "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-        "description": ("OTLP logs endpoint. Profiling can use SPLUNK_PROFILER_LOGS_ENDPOINT to set this endpoint."),
+        "description": "OTLP logs endpoint for the application logs exporter.",
         "default": "",
         "type": TYPE_STRING,
         "category": SETTING_EXPORTER,
@@ -317,7 +317,9 @@ SETTINGS: list[dict[str, str]] = [
     {
         "property": "splunk.profiler.logs.endpoint",
         "env": "SPLUNK_PROFILER_LOGS_ENDPOINT",
-        "description": "Collector endpoint for profiling logs.",
+        "description": (
+            "Override the profile logs endpoint during automatic startup when the SDK can use a dedicated OTLP exporter."
+        ),
         "default": "",
         "type": TYPE_STRING,
         "category": SETTING_PROFILING,
