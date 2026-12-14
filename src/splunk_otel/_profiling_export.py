@@ -9,6 +9,7 @@ from os import getenv
 from threading import Lock
 from typing import TYPE_CHECKING
 
+from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER
 from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, OTEL_EXPORTER_OTLP_PROTOCOL
@@ -18,7 +19,7 @@ from splunk_otel._logging import log_exception
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from opentelemetry.sdk._configuration import ExporterArgsMap, _ConfigurationExporterLogRecordProcessorT
+    from opentelemetry.sdk._configuration import ExporterArgsMap
     from opentelemetry.sdk._logs import ReadWriteLogRecord
     from opentelemetry.sdk._logs.export import LogRecordExporter
     from opentelemetry.sdk.resources import Resource
@@ -44,9 +45,7 @@ class _ProfileLogging:
             log_exception(_logger, "Failed to close the profiling logger provider")
 
 
-class _ProfileLoggingLifecycle(LogRecordProcessor):
-    """Connect the application logger's flush and shutdown to profile logging."""
-
+class _ProfileLoggingLifecycle:
     def __init__(self) -> None:
         self._logging: _ProfileLogging | None = None
         self._closed = False
@@ -59,13 +58,7 @@ class _ProfileLoggingLifecycle(LogRecordProcessor):
             self._logging = profile_logging
             return True
 
-    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
-        pass
-
-    def enabled(self, **kwargs) -> bool:
-        return False
-
-    def force_flush(self, timeout_millis: int = 30000) -> bool:
+    def force_flush(self, timeout_millis: int) -> bool:
         profile_logging = self._logging
         return profile_logging is None or profile_logging.provider.force_flush(timeout_millis)
 
@@ -76,6 +69,27 @@ class _ProfileLoggingLifecycle(LogRecordProcessor):
             self._closed = True
         if profile_logging is not None:
             profile_logging.shutdown()
+
+
+class _ProfileLoggingHook(LogRecordProcessor):
+    def __init__(
+        self, *, on_force_flush: Callable[[int], bool] | None = None, on_shutdown: Callable[[], None] | None = None
+    ) -> None:
+        self._on_force_flush = on_force_flush
+        self._on_shutdown = on_shutdown
+
+    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
+        pass
+
+    def enabled(self, **kwargs) -> bool:
+        return False
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._on_force_flush is None or self._on_force_flush(timeout_millis)
+
+    def shutdown(self) -> None:
+        if self._on_shutdown is not None:
+            self._on_shutdown()
 
 
 class _ProfileLogProcessing(LogRecordProcessor):
@@ -101,12 +115,12 @@ class _ProfileLogProcessing(LogRecordProcessor):
 @dataclass
 class _ProfilingExport:
     arguments: ExporterArgsMap
-    processor_factory: _ConfigurationExporterLogRecordProcessorT
     log_record_processors: Sequence[LogRecordProcessor]
+    log_exporter_names: Sequence[str]
     lifecycle: _ProfileLoggingLifecycle = field(default_factory=_ProfileLoggingLifecycle, init=False)
 
     def create_profiling_provider(self, endpoint: str, resource: Resource) -> LoggerProvider | None:
-        protocol = (getenv(OTEL_EXPORTER_OTLP_LOGS_PROTOCOL) or getenv(OTEL_EXPORTER_OTLP_PROTOCOL) or "grpc").strip()
+        protocol = _profiling_protocol(self.log_exporter_names)
         if protocol == "http/protobuf":
             exporter = _create_http_exporter(self.arguments, endpoint)
         elif protocol == "grpc":
@@ -122,11 +136,22 @@ class _ProfilingExport:
             provider = LoggerProvider(resource=resource, shutdown_on_exit=False)
             if self.log_record_processors:
                 provider.add_log_record_processor(_ProfileLogProcessing(self.log_record_processors))
-            provider.add_log_record_processor(self.processor_factory(exporter))
+            provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
         except Exception:
             exporter.shutdown()
             raise
         return provider
+
+
+def _profiling_protocol(log_exporter_names: Sequence[str]) -> str:
+    configured_names = (*log_exporter_names, *getenv(OTEL_LOGS_EXPORTER, "").split(","))
+    explicit_protocols = {"otlp_proto_http": "http/protobuf", "otlp_proto_grpc": "grpc"}
+    for name in map(str.strip, configured_names):
+        if name == "otlp":
+            break
+        if name in explicit_protocols:
+            return explicit_protocols[name]
+    return (getenv(OTEL_EXPORTER_OTLP_LOGS_PROTOCOL) or getenv(OTEL_EXPORTER_OTLP_PROTOCOL) or "grpc").strip()
 
 
 def _create_http_exporter(arguments: ExporterArgsMap, endpoint: str) -> LogRecordExporter | None:

@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from textwrap import dedent
 from threading import Thread
+from time import sleep
 
 import pytest
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
@@ -25,6 +26,8 @@ def logs_receiver():
             request_type = ExportTraceServiceRequest if self.path == "/traces" else ExportLogsServiceRequest
             request = request_type.FromString(body)
             requests.append((self.path, self.headers.get("X-Test-Logs"), request))
+            if self.path == "/slow-profiling":
+                sleep(1.2)
             self.send_response(200)
             self.send_header("Content-Type", "application/x-protobuf")
             self.send_header("Content-Length", "0")
@@ -44,17 +47,18 @@ def logs_receiver():
 
 
 @pytest.mark.parametrize(
-    ("interval", "snapshot_enabled", "override", "profile_source", "force_flush"),
+    ("interval", "snapshot_enabled", "override", "profile_source", "flush_mode"),
     [
-        pytest.param("10", "false", True, "continuous", False, id="continuous"),
-        pytest.param("0", "false", True, None, False, id="invalid-interval"),
-        pytest.param("0", "true", True, "snapshot", False, id="snapshot-with-invalid-continuous-interval"),
-        pytest.param("10", "false", False, "continuous", False, id="shared-exporter"),
-        pytest.param("10", "false", True, "continuous", True, id="force-flush"),
+        pytest.param("10", "false", True, "continuous", "exit", id="continuous"),
+        pytest.param("0", "false", True, None, "exit", id="invalid-interval"),
+        pytest.param("0", "true", True, "snapshot", "exit", id="snapshot-with-invalid-continuous-interval"),
+        pytest.param("10", "false", False, "continuous", "exit", id="shared-exporter"),
+        pytest.param("10", "false", True, "continuous", "flush", id="force-flush"),
+        pytest.param("10", "false", True, "continuous", "slow-profile", id="force-flush-application-first"),
     ],
 )
 def test_environment_profile_logs_use_the_configured_endpoint(
-    logs_receiver, interval, snapshot_enabled, override, profile_source, force_flush
+    logs_receiver, interval, snapshot_enabled, override, profile_source, flush_mode
 ):
     endpoint, requests = logs_receiver
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
@@ -72,8 +76,9 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         SPLUNK_PROFILER_CALL_STACK_INTERVAL=interval,
         SPLUNK_SNAPSHOT_PROFILER_ENABLED=snapshot_enabled,
     )
+    profile_path = "/slow-profiling" if flush_mode == "slow-profile" else "/profiling"
     if override:
-        env["SPLUNK_PROFILER_LOGS_ENDPOINT"] = f"{endpoint}/profiling"
+        env["SPLUNK_PROFILER_LOGS_ENDPOINT"] = f"{endpoint}{profile_path}"
 
     script = dedent("""\
         import os
@@ -85,22 +90,26 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         from opentelemetry.instrumentation.auto_instrumentation import initialize
         from splunk_otel import profile
 
-        force_flush = sys.argv[1] == "true"
-        if force_flush:
+        flush_mode = sys.argv[1]
+        if flush_mode != "exit":
             sample_buffered = Event()
             tick = profile._ProfileScraper.tick
 
             def _record_profile_sample(scraper):
-                tick(scraper)
-                sample_buffered.set()
+                if not sample_buffered.is_set():
+                    tick(scraper)
+                    sample_buffered.set()
 
             profile._ProfileScraper.tick = _record_profile_sample
 
         initialize()
         get_logger("application").emit(LogRecord(body="application event"))
-        if force_flush:
+        if flush_mode != "exit":
             assert sample_buffered.wait(timeout=5)
-            assert get_logger_provider().force_flush()
+            if flush_mode == "slow-profile":
+                get_logger_provider().force_flush(timeout_millis=1000)
+            else:
+                assert get_logger_provider().force_flush()
             # Verify the flush before any process-exit callbacks can export the sample.
             os._exit(0)
         context = baggage.set_baggage("splunk.trace.snapshot.volume", "highest")
@@ -108,7 +117,7 @@ def test_environment_profile_logs_use_the_configured_endpoint(
             sleep(0.12)
         """)
     result = subprocess.run(
-        [sys.executable, "-c", script, str(force_flush).lower()],
+        [sys.executable, "-c", script, flush_mode],
         env=env,
         capture_output=True,
         text=True,
@@ -126,6 +135,8 @@ def test_environment_profile_logs_use_the_configured_endpoint(
     ]
     assert [path for path, _, record in records if record.body.string_value == "application event"] == ["/application"]
     assert {header for _, header, _ in requests} == {"enabled"}
+    if flush_mode == "slow-profile":
+        assert [path for path, _, _ in requests] == ["/application", profile_path]
 
     source_by_path = {
         (path, attr.value.string_value)
@@ -134,7 +145,7 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         for attr in record.attributes
         if attr.key == "profiling.instrumentation.source"
     }
-    expected_path = "/profiling" if override else "/application"
+    expected_path = profile_path if override else "/application"
     assert source_by_path == ({(expected_path, profile_source)} if profile_source else set())
 
 
@@ -143,6 +154,7 @@ def test_environment_profile_logs_use_the_configured_endpoint(
     [
         pytest.param("otlp", True, False, id="exporter-arguments"),
         pytest.param("otlp", False, False, id="disabled-profile-logger"),
+        pytest.param("otlp_proto_http", True, False, id="explicit-http-without-protocol"),
         pytest.param("none", True, False, id="programmatic-exporter-selection"),
         pytest.param("otlp", True, True, id="preinstalled-logger-provider"),
         pytest.param("otlp,console", True, False, id="console-with-dedicated-profiler"),
@@ -176,6 +188,13 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
     if logs_exporter == "console":
         del env["OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"]
         env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
+    elif logs_exporter == "otlp_proto_http":
+        del env["OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"]
+        del env["OTEL_EXPORTER_OTLP_PROTOCOL"]
+        env["OTEL_EXPORTER_OTLP_LOGS_TIMEOUT"] = "1"
+    elif logs_exporter == "none":
+        env["OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"] = "grpc"
+        env["OTEL_EXPORTER_OTLP_LOGS_TIMEOUT"] = "1"
     script = dedent("""\
         import sys
         from time import sleep
@@ -290,6 +309,7 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
         from time import sleep
         from opentelemetry._logs import get_logger, get_logger_provider
         from opentelemetry.sdk._logs import LogRecordProcessor
+        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
         from opentelemetry.sdk.util.instrumentation import InstrumentationScope
         from splunk_otel import profile
         from splunk_otel.configurator import SplunkConfigurator
@@ -318,8 +338,18 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
             def shutdown(self):
                 assert timers and all(not timer.thread.is_alive() for timer in timers)
 
+        configured_exporters = []
+
+        def _create_application_export_processor(exporter):
+            configured_exporters.append(exporter)
+            return SimpleLogRecordProcessor(exporter)
+
         SplunkDistro().configure()
-        SplunkConfigurator().configure(log_record_processors=[LogNormalizer()])
+        SplunkConfigurator().configure(
+            log_record_processors=[LogNormalizer()],
+            export_log_record_processor=_create_application_export_processor,
+        )
+        assert len(configured_exporters) == 1
         get_logger("application").emit(body="application event")
         sleep(0.12)
         get_logger_provider().shutdown()

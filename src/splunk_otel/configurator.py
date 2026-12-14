@@ -22,7 +22,7 @@ from opentelemetry import trace
 from opentelemetry._logs import get_logger_provider
 from opentelemetry.instrumentation.propagators import set_global_response_propagator
 from opentelemetry.sdk._configuration import _OTelSDKConfigurator
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk.environment_variables import OTEL_CONFIG_FILE
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
@@ -30,7 +30,7 @@ from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel._logging import log_exception
-from splunk_otel._profiling_export import _ProfilingExport
+from splunk_otel._profiling_export import _ProfileLoggingHook, _ProfilingExport
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import (
     SPLUNK_PROFILER_ENABLED,
@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from opentelemetry.configuration.models import OpenTelemetryConfiguration, Resource as ResourceConfig
-    from opentelemetry.sdk._logs import LoggerProvider
     from opentelemetry.sdk.metrics import MeterProvider
 
 _logger = logging.getLogger(__name__)
@@ -85,14 +84,24 @@ class SplunkConfigurator(_OTelSDKConfigurator):
             processors = tuple(kwargs.get("log_record_processors") or ())
             profiling_export = _ProfilingExport(
                 arguments=kwargs.get("exporter_args_map") or {},
-                processor_factory=kwargs.get("export_log_record_processor") or BatchLogRecordProcessor,
                 log_record_processors=processors,
+                log_exporter_names=tuple(kwargs.get("log_exporter_names") or ()),
             )
             # Close profile logging before shutting down the shared log processors.
-            kwargs["log_record_processors"] = (profiling_export.lifecycle, *processors)
+            kwargs["log_record_processors"] = (
+                _ProfileLoggingHook(on_shutdown=profiling_export.lifecycle.shutdown),
+                *processors,
+            )
         super()._configure(**kwargs)
-        if profiling_export is not None and get_logger_provider() is previous_logger_provider:
-            profiling_export = None
+        if profiling_export is not None:
+            application_provider = get_logger_provider()
+            if application_provider is previous_logger_provider or not isinstance(application_provider, LoggerProvider):
+                profiling_export = None
+            else:
+                # The SDK registers application exporters during configuration. Flush profiles after them.
+                application_provider.add_log_record_processor(
+                    _ProfileLoggingHook(on_force_flush=profiling_export.lifecycle.force_flush)
+                )
         _configure_server_timing_and_logging(
             env,
             server_timing_enabled=env.is_true(
