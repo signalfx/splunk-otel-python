@@ -41,12 +41,6 @@ _context_tracking_started = False
 _logger = logging.getLogger(__name__)
 
 
-class _ProfilingLogRecord(ReadWriteLogRecord):
-    """Identify profiler records even if a log processor rewrites their scope."""
-
-    __slots__ = ()
-
-
 @dataclass(frozen=True)
 class ProfilingStartupResult:
     continuous_interval_millis: int | None = None
@@ -255,7 +249,7 @@ class _ProfileScraper:
             "_instrumentation_scope",
             None,
         )
-        return _ProfilingLogRecord(
+        return ReadWriteLogRecord(
             log_record=log_record,
             resource=self.resource,
             instrumentation_scope=instrumentation_scope,

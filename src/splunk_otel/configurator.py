@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
 
 from opentelemetry import trace
+from opentelemetry._logs import get_logger_provider
 from opentelemetry.instrumentation.propagators import set_global_response_propagator
 from opentelemetry.sdk._configuration import _OTelSDKConfigurator
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
@@ -29,9 +30,15 @@ from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel._logging import log_exception
-from splunk_otel._profiling_export import _SDKLogExporters
+from splunk_otel._profiling_export import _ProfilingExport
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
-from splunk_otel.env import SPLUNK_PROFILER_LOGS_ENDPOINT, SPLUNK_TRACE_RESPONSE_HEADER_ENABLED, Env
+from splunk_otel.env import (
+    SPLUNK_PROFILER_ENABLED,
+    SPLUNK_PROFILER_LOGS_ENDPOINT,
+    SPLUNK_SNAPSHOT_PROFILER_ENABLED,
+    SPLUNK_TRACE_RESPONSE_HEADER_ENABLED,
+    Env,
+)
 from splunk_otel.opamp import start_opamp
 from splunk_otel.propagator import ServerTimingResponsePropagator
 from splunk_otel.runtime import (
@@ -70,14 +77,22 @@ class SplunkConfigurator(_OTelSDKConfigurator):
             _configure_declarative(config_file, env, **kwargs)
             return
 
-        sdk_log_exporters = None
-        if env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT):
-            sdk_log_exporters = _SDKLogExporters(
+        profiling_export = None
+        if env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT) and (
+            env.is_true(SPLUNK_PROFILER_ENABLED) or env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)
+        ):
+            previous_logger_provider = get_logger_provider()
+            processors = tuple(kwargs.get("log_record_processors") or ())
+            profiling_export = _ProfilingExport(
                 arguments=kwargs.get("exporter_args_map") or {},
                 processor_factory=kwargs.get("export_log_record_processor") or BatchLogRecordProcessor,
+                log_record_processors=processors,
             )
-            kwargs["export_log_record_processor"] = sdk_log_exporters.create_application_processor
+            # Close profile logging before shutting down the shared log processors.
+            kwargs["log_record_processors"] = (profiling_export.lifecycle, *processors)
         super()._configure(**kwargs)
+        if profiling_export is not None and get_logger_provider() is previous_logger_provider:
+            profiling_export = None
         _configure_server_timing_and_logging(
             env,
             server_timing_enabled=env.is_true(
@@ -89,7 +104,7 @@ class SplunkConfigurator(_OTelSDKConfigurator):
         tracer_provider = trace.get_tracer_provider()
         resource = tracer_provider.resource if isinstance(tracer_provider, SDKTracerProvider) else None
         # Profiling startup errors need the log handler installed above.
-        profiling = configure_environment_profiling(env, sdk_log_exporters=sdk_log_exporters)
+        profiling = configure_environment_profiling(env, profiling_export=profiling_export)
         if resource is not None:
             start_opamp(resource, env=env, profiling=profiling)
 

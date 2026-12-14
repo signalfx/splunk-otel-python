@@ -5,182 +5,157 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from inspect import signature
+from os import getenv
 from threading import Lock
 from typing import TYPE_CHECKING
 
-from opentelemetry import metrics, trace
-from opentelemetry._logs import get_logger_provider
 from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
+from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, OTEL_EXPORTER_OTLP_PROTOCOL
 
 from splunk_otel._logging import log_exception
-from splunk_otel.profile import _SCOPE_NAME, _ProfilingLogRecord
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Sequence
 
-    from opentelemetry._logs import SeverityNumber
-    from opentelemetry.context import Context
     from opentelemetry.sdk._configuration import ExporterArgsMap, _ConfigurationExporterLogRecordProcessorT
     from opentelemetry.sdk._logs import ReadWriteLogRecord
     from opentelemetry.sdk._logs.export import LogRecordExporter
-    from opentelemetry.sdk.util.instrumentation import InstrumentationScope
-    from requests import Session
+    from opentelemetry.sdk.resources import Resource
 
 
 _logger = logging.getLogger(__name__)
 
 
-class _LogExportRoute(LogRecordProcessor):
-    def __init__(self, processor: LogRecordProcessor, *, profiling: bool) -> None:
-        self._processor: LogRecordProcessor | None = processor
-        self._profiling = profiling
+@dataclass(frozen=True)
+class _ProfileLogging:
+    provider: LoggerProvider
+    stop_samplers: tuple[Callable[[], None], ...]
+
+    def shutdown(self) -> None:
+        for stop in self.stop_samplers:
+            try:
+                stop()
+            except Exception:  # noqa: BLE001
+                log_exception(_logger, "Failed to stop sampling before closing the profiling exporter")
+        try:
+            self.provider.shutdown()
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Failed to close the profiling logger provider")
+
+
+class _ProfileLoggingLifecycle(LogRecordProcessor):
+    """Connect the application logger's flush and shutdown to profile logging."""
+
+    def __init__(self) -> None:
+        self._logging: _ProfileLogging | None = None
+        self._closed = False
         self._lock = Lock()
 
-    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
-        processor = self._processor
-        if processor is not None and isinstance(log_record, _ProfilingLogRecord) == self._profiling:
-            processor.on_emit(log_record)
+    def attach(self, profile_logging: _ProfileLogging) -> bool:
+        with self._lock:
+            if self._closed or self._logging is not None:
+                return False
+            self._logging = profile_logging
+            return True
 
-    def enabled(
-        self,
-        *,
-        context: Context | None = None,
-        instrumentation_scope: InstrumentationScope | None = None,
-        severity_number: SeverityNumber | None = None,
-        event_name: str | None = None,
-    ) -> bool:
-        if self._profiling and (instrumentation_scope is None or instrumentation_scope.name != _SCOPE_NAME):
-            return False
-        processor = self._processor
-        return processor is not None and processor.enabled(
-            context=context,
-            instrumentation_scope=instrumentation_scope,
-            severity_number=severity_number,
-            event_name=event_name,
-        )
+    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
+        pass
+
+    def enabled(self, **kwargs) -> bool:
+        return False
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
-        processor = self._processor
-        return processor is None or processor.force_flush(timeout_millis)
+        profile_logging = self._logging
+        return profile_logging is None or profile_logging.provider.force_flush(timeout_millis)
 
     def shutdown(self) -> None:
         with self._lock:
-            processor = self._processor
-            self._processor = None
-        if processor is not None:
-            processor.shutdown()
+            profile_logging = self._logging
+            self._logging = None
+            self._closed = True
+        if profile_logging is not None:
+            profile_logging.shutdown()
+
+
+class _ProfileLogProcessing(LogRecordProcessor):
+    def __init__(self, processors: Sequence[LogRecordProcessor]) -> None:
+        self._processors = tuple(
+            processor
+            for processor in processors
+            if not isinstance(processor, (BatchLogRecordProcessor, SimpleLogRecordProcessor))
+        )
+
+    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
+        for processor in self._processors:
+            processor.on_emit(log_record)
+
+    # The application logger provider owns the shared processors' lifecycle.
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return True
+
+    def shutdown(self) -> None:
+        pass
 
 
 @dataclass
-class _SDKLogExporters:
+class _ProfilingExport:
     arguments: ExporterArgsMap
     processor_factory: _ConfigurationExporterLogRecordProcessorT
-    _application_routes: list[tuple[_LogExportRoute, LogRecordExporter]] = field(default_factory=list, init=False)
-    _profiling_route: _LogExportRoute | None = field(default=None, init=False)
+    log_record_processors: Sequence[LogRecordProcessor]
+    lifecycle: _ProfileLoggingLifecycle = field(default_factory=_ProfileLoggingLifecycle, init=False)
 
-    def create_application_processor(self, exporter: LogRecordExporter) -> LogRecordProcessor:
-        route = _LogExportRoute(self.processor_factory(exporter), profiling=False)
-        self._application_routes.append((route, exporter))
-        return route
+    def create_profiling_provider(self, endpoint: str, resource: Resource) -> LoggerProvider | None:
+        protocol = (getenv(OTEL_EXPORTER_OTLP_LOGS_PROTOCOL) or getenv(OTEL_EXPORTER_OTLP_PROTOCOL) or "grpc").strip()
+        if protocol == "http/protobuf":
+            exporter = _create_http_exporter(self.arguments, endpoint)
+        elif protocol == "grpc":
+            from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GrpcLogExporter
 
-    def start_profiling_export(self, endpoint: str) -> bool:
-        provider = get_logger_provider()
-        if not isinstance(provider, LoggerProvider):
-            return False
-
-        from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GrpcLogExporter
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter as HttpLogExporter
-
-        # A provider installed before SDK configuration can keep control.
-        registered = getattr(provider._multi_log_record_processor, "_log_record_processors", ())  # noqa: SLF001
-        application_exporter = next(
-            (
-                exporter
-                for route, exporter in self._application_routes
-                if isinstance(exporter, (HttpLogExporter, GrpcLogExporter))
-                and any(processor is route for processor in registered)
-            ),
-            None,
-        )
-        if application_exporter is None:
-            return False
-
-        exporter_type = HttpLogExporter if isinstance(application_exporter, HttpLogExporter) else GrpcLogExporter
-        parameters = signature(exporter_type).parameters
-        options = {
-            key: value for key, value in self.arguments.get(type(application_exporter), {}).items() if key in parameters
-        }
-        options["endpoint"] = endpoint
-        exporter = self._create_http_exporter(options) if exporter_type is HttpLogExporter else exporter_type(**options)
+            exporter = GrpcLogExporter(**{**self.arguments.get(GrpcLogExporter, {}), "endpoint": endpoint})
+        else:
+            _logger.warning("Unsupported OTLP logs protocol %r for SPLUNK_PROFILER_LOGS_ENDPOINT", protocol)
+            return None
         if exporter is None:
-            return False
+            return None
         try:
-            processor = self.processor_factory(exporter)
+            provider = LoggerProvider(resource=resource, shutdown_on_exit=False)
+            if self.log_record_processors:
+                provider.add_log_record_processor(_ProfileLogProcessing(self.log_record_processors))
+            provider.add_log_record_processor(self.processor_factory(exporter))
         except Exception:
             exporter.shutdown()
             raise
-        self._profiling_route = _LogExportRoute(processor, profiling=True)
-        try:
-            provider.add_log_record_processor(self._profiling_route)
-        except Exception:
-            self.stop_profiling_export()
-            raise
-        return True
+        return provider
 
-    def stop_profiling_export(self) -> None:
-        if self._profiling_route is not None:
-            route = self._profiling_route
-            self._profiling_route = None
-            try:
-                route.shutdown()
-            except Exception:  # noqa: BLE001
-                log_exception(_logger, "Failed to shut down the profiling log processor")
 
-    def _create_http_exporter(self, options: dict) -> LogRecordExporter | None:
-        from opentelemetry.exporter.otlp.proto.http._common import _load_session_from_envvar
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-        from opentelemetry.sdk.environment_variables import _OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER
-        from requests import Session
+def _create_http_exporter(arguments: ExporterArgsMap, endpoint: str) -> LogRecordExporter | None:
+    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+    from opentelemetry.sdk.environment_variables import (
+        _OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER,
+        _OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER,
+    )
+    from requests import Session
 
-        if options.get("session") is not None or options.get("_transport") is not None:
+    for setting in (
+        _OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER,
+        _OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER,
+    ):
+        if getenv(setting):
+            _logger.warning(
+                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because %s configures an HTTP credential provider",
+                setting,
+            )
             return None
-        session = _load_session_from_envvar(_OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER)
-        if session is None:
-            session = Session()
-        else:
-            exporters = [exporter for _, exporter in self._application_routes]
-            exporters.extend(_sdk_span_and_metric_exporters())
-            if _session_is_in_use(session, exporters):
-                return None
-        options["session"] = session
-        try:
-            return OTLPLogExporter(**options)
-        except Exception:
-            session.close()
-            raise
-
-
-def _sdk_span_and_metric_exporters() -> Iterable[object]:
-    # A credential provider can return the same session for different signals.
-    span_processor = getattr(trace.get_tracer_provider(), "_active_span_processor", None)
-    for processor in getattr(span_processor, "_span_processors", ()):
-        yield getattr(processor, "span_exporter", None)
-    for reader in getattr(metrics.get_meter_provider(), "_metric_readers", ()):
-        yield getattr(reader, "_exporter", None)
-
-
-def _session_is_in_use(session: Session, exporters: Iterable[object]) -> bool:
-    from opentelemetry.exporter.http.transport._requests import RequestsHTTPTransport
-
-    # Session.close() closes its adapters, which can be shared across sessions.
-    adapters = {id(adapter) for adapter in session.adapters.values()}
-    for exporter in exporters:
-        transport = getattr(getattr(exporter, "_client", None), "_transport", None)
-        if isinstance(transport, RequestsHTTPTransport):
-            active_session = transport._session  # noqa: SLF001
-            if session is active_session or any(
-                id(adapter) in adapters for adapter in active_session.adapters.values()
-            ):
-                return True
-    return False
+    options = arguments.get(OTLPLogExporter, {})
+    if options.get("session") is not None or options.get("_transport") is not None:
+        _logger.warning(
+            "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because application logs use a custom HTTP session or transport"
+        )
+        return None
+    session = Session()
+    try:
+        return OTLPLogExporter(**{**options, "endpoint": endpoint, "session": session})
+    except Exception:
+        session.close()
+        raise

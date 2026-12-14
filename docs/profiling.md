@@ -35,14 +35,19 @@ If the interval is zero or negative, the agent logs an error and leaves that
 profiler disabled.
 
 During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
-profile exporter when the SDK configures an OTLP logs exporter and enables the
-profiling logger. Both profiling modes use one exporter with the configured
-profiling endpoint and its own transport. The exporter uses OTLP environment
-settings and the first configured OTLP log exporter's protocol and standard SDK
-options. An OTLP/HTTP credential provider can supply an independent session to
-each exporter. If the distro cannot set up the dedicated exporter, it logs a
-diagnostic and disables profiling. The SDK logger provider flushes both
-destinations. Manual `start_profiling()` uses the application's existing logger.
+logger provider when the SDK profiling logger is enabled. Both profiling modes
+use the dedicated logger and its exporter. The profiler chooses its protocol
+from `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, then `OTEL_EXPORTER_OTLP_PROTOCOL`,
+then defaults to gRPC. It uses standard OTLP settings, including headers and
+TLS options, and `exporter_args_map` options for the selected built-in OTLP log
+exporter class. The HTTP exporter owns a standard session. If an OTLP/HTTP
+credential provider is configured or the SDK options supply a custom session or
+transport, the distro logs a diagnostic and skips automatic profiling through
+the override. Application telemetry uses its configured exporters.
+
+Custom SDK log processors can redact profiles before export. Calling
+`force_flush()` on the application logger provider also flushes the profiling
+provider. Manual `start_profiling()` uses the application logger.
 
 ### YAML configuration
 

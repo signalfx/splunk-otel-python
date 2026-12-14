@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import atexit
 import logging
 from typing import TYPE_CHECKING
 
@@ -13,6 +12,7 @@ from opentelemetry.sdk.environment_variables import OTEL_SERVICE_NAME
 from opentelemetry.sdk.resources import Resource
 
 from splunk_otel._logging import log_exception
+from splunk_otel._profiling_export import _ProfileLogging
 from splunk_otel.callgraphs.span_processor import CallgraphsSpanProcessor, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS
 from splunk_otel.env import (
     Env,
@@ -39,16 +39,16 @@ from splunk_otel.propagator import (
 if TYPE_CHECKING:
     from opentelemetry._logs import Logger
 
-    from splunk_otel._profiling_export import _SDKLogExporters
+    from splunk_otel._profiling_export import _ProfilingExport
 
 
 _logger = logging.getLogger(__name__)
 
 
 def configure_environment_profiling(
-    env: Env, *, sdk_log_exporters: _SDKLogExporters | None = None
+    env: Env, *, profiling_export: _ProfilingExport | None = None
 ) -> ProfilingStartupResult:
-    profiling = _start_environment_profilers(env, sdk_log_exporters=sdk_log_exporters)
+    profiling = _start_environment_profilers(env, profiling_export=profiling_export)
     if profiling.snapshot_interval_millis is None:
         try:
             _set_global_snapshot_selector(None)
@@ -57,24 +57,28 @@ def configure_environment_profiling(
     return profiling
 
 
-def _start_environment_profilers(env: Env, *, sdk_log_exporters: _SDKLogExporters | None) -> ProfilingStartupResult:
+def _start_environment_profilers(env: Env, *, profiling_export: _ProfilingExport | None) -> ProfilingStartupResult:
     continuous_enabled = env.is_true(SPLUNK_PROFILER_ENABLED)
     snapshot_enabled = env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)
     if not (continuous_enabled or snapshot_enabled):
         return ProfilingStartupResult()
 
     endpoint = env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
+    profile_provider = None
     try:
         resource = _mk_resource(env.getval(OTEL_SERVICE_NAME))
         logger = _get_profiling_logger()
-        if endpoint and not (
-            sdk_log_exporters is not None and logger.enabled() and sdk_log_exporters.start_profiling_export(endpoint)
-        ):
-            _logger.warning(
-                "SPLUNK_PROFILER_LOGS_ENDPOINT requires an enabled OTLP log exporter and an independent transport"
-            )
-            return ProfilingStartupResult()
+        if endpoint:
+            if profiling_export is None or not logger.enabled():
+                _logger.warning("SPLUNK_PROFILER_LOGS_ENDPOINT requires an enabled SDK profiling logger")
+                return ProfilingStartupResult()
+            profile_provider = profiling_export.create_profiling_provider(endpoint, resource)
+            if profile_provider is None:
+                return ProfilingStartupResult()
+            logger = _get_profiling_logger(profile_provider)
     except Exception:  # noqa: BLE001
+        if profile_provider is not None:
+            _ProfileLogging(profile_provider, ()).shutdown()
         log_exception(
             _logger,
             "Failed to configure SPLUNK_PROFILER_LOGS_ENDPOINT" if endpoint else "Failed to configure profiling logs",
@@ -85,13 +89,16 @@ def _start_environment_profilers(env: Env, *, sdk_log_exporters: _SDKLogExporter
         start_continuous_profiling_from_env(env, resource=resource, logger=logger) if continuous_enabled else None
     )
     snapshot = _start_snapshot_from_env(env, resource, logger) if snapshot_enabled else None
-    if continuous is None and snapshot is None:
-        if sdk_log_exporters is not None:
-            sdk_log_exporters.stop_profiling_export()
-        return ProfilingStartupResult()
-    if endpoint and snapshot is not None:
-        # Stop snapshot sampling before the logger provider flushes at exit.
-        atexit.register(snapshot[0].shutdown)
+    if profile_provider is not None and profiling_export is not None:
+        stop_samplers = []
+        if continuous is not None:
+            stop_samplers.append(continuous[0].stop)
+        if snapshot is not None:
+            stop_samplers.append(snapshot[0].shutdown)
+        profile_logging = _ProfileLogging(profile_provider, tuple(stop_samplers))
+        if not stop_samplers or not profiling_export.lifecycle.attach(profile_logging):
+            profile_logging.shutdown()
+            return ProfilingStartupResult()
     return ProfilingStartupResult(
         continuous_interval_millis=continuous[1] if continuous is not None else None,
         snapshot_interval_millis=snapshot[1] if snapshot is not None else None,
