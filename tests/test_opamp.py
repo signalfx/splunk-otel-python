@@ -320,17 +320,14 @@ def test_effective_config_report_uses_applied_profiling_settings():
 
 
 @pytest.mark.parametrize(
-    ("continuous_interval", "snapshot_interval", "reported_continuous_interval", "reported_snapshot_interval"),
+    ("continuous_interval", "snapshot_interval"),
     [
-        ("0", "0", "0", "0"),
-        ("invalid\nSPLUNK_PROFILER_ENABLED=true", "-1", "1000", "10"),
-        (str(10**400), str(10**400), "1000", "10"),
+        pytest.param("0", "0", id="zero"),
+        pytest.param("invalid\nSPLUNK_PROFILER_ENABLED=true", "-1", id="invalid"),
+        pytest.param(str(10**400), str(10**400), id="above-platform-limit"),
     ],
-    ids=["zero", "invalid", "above-platform-limit"],
 )
-def test_effective_config_report_handles_zero_and_invalid_intervals(
-    continuous_interval, snapshot_interval, reported_continuous_interval, reported_snapshot_interval
-):
+def test_effective_config_report_uses_defaults_for_invalid_intervals(continuous_interval, snapshot_interval):
     env = Env(
         {
             SPLUNK_PROFILER_CALL_STACK_INTERVAL: continuous_interval,
@@ -341,9 +338,9 @@ def test_effective_config_report_handles_zero_and_invalid_intervals(
     report = parse_properties(build_effective_config_report(env, _PROFILING_DISABLED))
 
     assert report[SPLUNK_PROFILER_ENABLED] == "false"
-    assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == reported_continuous_interval
+    assert report[SPLUNK_PROFILER_CALL_STACK_INTERVAL] == "1000"
     assert report[SPLUNK_SNAPSHOT_PROFILER_ENABLED] == "false"
-    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == reported_snapshot_interval
+    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "10"
 
 
 def test_effective_config_report_uses_signal_specific_endpoints():

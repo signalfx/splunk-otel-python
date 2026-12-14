@@ -16,6 +16,7 @@ from splunk_otel.env import (
     SPLUNK_PROFILER_CALL_STACK_INTERVAL,
     SPLUNK_SNAPSHOT_PROFILER_ENABLED,
     SPLUNK_SNAPSHOT_SAMPLING_INTERVAL,
+    SPLUNK_SNAPSHOT_SELECTION_PROBABILITY,
 )
 from splunk_otel.profile import (
     ProfilingContext,
@@ -23,6 +24,11 @@ from splunk_otel.profile import (
     _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS,
     _get_profiling_logger,
     _start_continuous_profiling,
+)
+from splunk_otel.propagator import (
+    _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY,
+    _set_global_snapshot_selector,
+    CallgraphsPropagator,
 )
 
 
@@ -38,6 +44,11 @@ def configure_environment_profiling(env: Env) -> ProfilingStartupResult:
             _, continuous_interval = continuous
     if env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED):
         snapshot_interval = start_snapshot_profiling_from_env(env)
+    if snapshot_interval is None:
+        try:
+            _set_global_snapshot_selector(None)
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Failed to clear snapshot selection")
     return ProfilingStartupResult(
         continuous_interval_millis=continuous_interval,
         snapshot_interval_millis=snapshot_interval,
@@ -61,6 +72,10 @@ def start_continuous_profiling_from_env(env: Env) -> tuple[ProfilingContext, int
 def start_snapshot_profiling_from_env(env: Env) -> int | None:
     try:
         interval_millis = env.getint(SPLUNK_SNAPSHOT_SAMPLING_INTERVAL, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS)
+        selection_probability = env.getfloat(
+            SPLUNK_SNAPSHOT_SELECTION_PROBABILITY, _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY
+        )
+        selector = CallgraphsPropagator(selection_probability)
         trace.get_tracer_provider().add_span_processor(
             CallgraphsSpanProcessor(
                 _mk_resource(env.getval(OTEL_SERVICE_NAME)),
@@ -68,6 +83,7 @@ def start_snapshot_profiling_from_env(env: Env) -> int | None:
                 interval_millis,
             )
         )
+        _set_global_snapshot_selector(selector)
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure snapshot profiling from environment settings")
         return None

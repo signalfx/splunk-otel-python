@@ -438,7 +438,17 @@ def test_declarative_startup_sends_effective_yaml(
         assert "Profiling sampling interval exceeds the platform timeout limit" in stderr
 
 
-def test_environment_startup_reports_configured_intervals_for_disabled_profilers(opamp_server):
+@pytest.mark.parametrize(
+    ("profilers_enabled", "configured_intervals", "expected_intervals"),
+    [
+        pytest.param("false", ("750", "17"), ("750", "17"), id="disabled"),
+        pytest.param("true", ("0", "0"), ("1000", "10"), id="zero-intervals"),
+    ],
+)
+def test_environment_startup_reports_intervals_for_disabled_profilers(
+    opamp_server, profilers_enabled, configured_intervals, expected_intervals
+):
+    continuous_interval, snapshot_interval = configured_intervals
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env.update(
         PYTHONPATH=str(Path(splunk_otel.__file__).resolve().parents[1]),
@@ -448,10 +458,10 @@ def test_environment_startup_reports_configured_intervals_for_disabled_profilers
         OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
         SPLUNK_OPAMP_ENABLED="true",
         SPLUNK_OPAMP_ENDPOINT=opamp_server.endpoint,
-        SPLUNK_PROFILER_ENABLED="false",
-        SPLUNK_PROFILER_CALL_STACK_INTERVAL="750",
-        SPLUNK_SNAPSHOT_PROFILER_ENABLED="false",
-        SPLUNK_SNAPSHOT_SAMPLING_INTERVAL="17",
+        SPLUNK_PROFILER_ENABLED=profilers_enabled,
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL=continuous_interval,
+        SPLUNK_SNAPSHOT_PROFILER_ENABLED=profilers_enabled,
+        SPLUNK_SNAPSHOT_SAMPLING_INTERVAL=snapshot_interval,
     )
     script = dedent("""\
         from opentelemetry.instrumentation.auto_instrumentation import initialize
@@ -475,9 +485,11 @@ def test_environment_startup_reports_configured_intervals_for_disabled_profilers
     config_file = initial.effective_config.config_map.config_map["environment"]
     report = dict(line.split("=", 1) for line in config_file.body.decode().splitlines())
     assert report["SPLUNK_PROFILER_ENABLED"] == "false"
-    assert report["SPLUNK_PROFILER_CALL_STACK_INTERVAL"] == "750"
     assert report["SPLUNK_SNAPSHOT_PROFILER_ENABLED"] == "false"
-    assert report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"] == "17"
+    assert (
+        report["SPLUNK_PROFILER_CALL_STACK_INTERVAL"],
+        report["SPLUNK_SNAPSHOT_PROFILER_SAMPLING_INTERVAL"],
+    ) == expected_intervals
 
 
 def test_initial_state_retries_beyond_retry_limit_before_sending_heartbeats(opamp_server, opamp_agent_factory):

@@ -30,7 +30,11 @@ from splunk_otel.profile import (
     _get_profiling_logger,
     _start_continuous_profiling,
 )
-from splunk_otel.propagator import _configure_callgraphs_propagator, _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY
+from splunk_otel.propagator import (
+    _DEFAULT_CALLGRAPHS_SELECTION_PROBABILITY,
+    _set_global_snapshot_selector,
+    CallgraphsPropagator,
+)
 
 
 _logger = logging.getLogger(__name__)
@@ -149,7 +153,7 @@ def _configure_declarative_callgraph_profiling(
         tracer_provider.add_span_processor(processor)
         # Stop sampling before the profiling exporter flushes at exit.
         atexit.register(processor.shutdown)
-        _configure_callgraphs_propagator(selection_probability)
+        _set_global_snapshot_selector(CallgraphsPropagator(selection_probability))
     except Exception:  # noqa: BLE001
         log_exception(_logger, "Failed to configure snapshot profiling from declarative settings")
         return None

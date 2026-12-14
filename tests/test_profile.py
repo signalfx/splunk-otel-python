@@ -197,7 +197,7 @@ def test_interval_timer_stop_or_resume_during_pause(monkeypatch, pause_state, pa
         else:
             timer.pause_after(0)
 
-    timer = _IntervalTimer(0, _fake_sample)
+    timer = _IntervalTimer(1, _fake_sample)
     wakeup_clear = timer.wakeup_event.clear
     wakeup_wait = timer.wakeup_event.wait
     wakeup_set = timer.wakeup_event.set
@@ -348,9 +348,7 @@ def test_exit_flushes_final_profile_after_sampling_stops(monkeypatch, profiling_
         monkeypatch.setattr(
             "splunk_otel._declarative_profiling._get_profiling_logger", lambda _provider: FakeProfilingLogger()
         )
-        monkeypatch.setattr(
-            "splunk_otel._declarative_profiling._configure_callgraphs_propagator", lambda _probability: None
-        )
+        monkeypatch.setattr("splunk_otel._declarative_profiling._set_global_snapshot_selector", lambda _selector: None)
         _configure_declarative_profiling({"splunk": {"profiling": {"callgraphs": {"sampling_interval": 1}}}}, resource)
         assert tracer_provider is not None
         active_spans.enter_context(

@@ -237,7 +237,7 @@ def _reported_sampling_interval(env: Env, key: str, default: int, *, applied_int
         configured_interval = int(env.getval(key, str(default)))
     except ValueError:
         return default
-    if 0 <= configured_interval <= TIMEOUT_MAX * 1000:
+    if 0 < configured_interval <= TIMEOUT_MAX * 1000:
         return configured_interval
     return default
 

@@ -30,6 +30,10 @@ opentelemetry-instrument python app.py
 | `SPLUNK_PROFILER_CALL_STACK_INTERVAL` | `1000`                                      | How often (in milliseconds) to collect a stack sample from all threads.              |
 | `SPLUNK_PROFILER_LOGS_ENDPOINT`       | _(uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`)_ | Override the endpoint where profiling data is sent. Applies to both profiling modes. |
 
+Use a positive sampling interval for both continuous and snapshot profiling.
+If the interval is zero or negative, the agent logs an error and leaves that
+profiler disabled.
+
 ### YAML configuration
 
 When `OTEL_CONFIG_FILE` is set, add the following block to enable continuous CPU
