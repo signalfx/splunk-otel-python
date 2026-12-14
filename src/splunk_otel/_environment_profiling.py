@@ -63,20 +63,22 @@ def _start_environment_profilers(env: Env, *, sdk_log_exporters: _SDKLogExporter
     if not (continuous_enabled or snapshot_enabled):
         return ProfilingStartupResult()
 
-    applied_endpoint = None
+    endpoint = env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
     try:
         resource = _mk_resource(env.getval(OTEL_SERVICE_NAME))
-        endpoint = env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
         logger = _get_profiling_logger()
-        if (
-            endpoint
-            and sdk_log_exporters is not None
-            and logger.enabled()
-            and sdk_log_exporters.start_profiling_export(endpoint)
+        if endpoint and not (
+            sdk_log_exporters is not None and logger.enabled() and sdk_log_exporters.start_profiling_export(endpoint)
         ):
-            applied_endpoint = endpoint
+            _logger.warning(
+                "SPLUNK_PROFILER_LOGS_ENDPOINT requires an enabled OTLP log exporter and an independent transport"
+            )
+            return ProfilingStartupResult()
     except Exception:  # noqa: BLE001
-        log_exception(_logger, "Failed to configure profiling logs from environment settings")
+        log_exception(
+            _logger,
+            "Failed to configure SPLUNK_PROFILER_LOGS_ENDPOINT" if endpoint else "Failed to configure profiling logs",
+        )
         return ProfilingStartupResult()
 
     continuous = (
@@ -87,13 +89,13 @@ def _start_environment_profilers(env: Env, *, sdk_log_exporters: _SDKLogExporter
         if sdk_log_exporters is not None:
             sdk_log_exporters.stop_profiling_export()
         return ProfilingStartupResult()
-    if applied_endpoint is not None and snapshot is not None:
+    if endpoint and snapshot is not None:
         # Stop snapshot sampling before the logger provider flushes at exit.
         atexit.register(snapshot[0].shutdown)
     return ProfilingStartupResult(
         continuous_interval_millis=continuous[1] if continuous is not None else None,
         snapshot_interval_millis=snapshot[1] if snapshot is not None else None,
-        profiling_exporter_endpoint=applied_endpoint,
+        profiling_exporter_endpoint=endpoint or None,
     )
 
 

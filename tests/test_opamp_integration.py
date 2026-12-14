@@ -444,7 +444,7 @@ def test_declarative_startup_sends_effective_yaml(
         pytest.param("false", ("750", "17"), ("750", "17"), "otlp", "false", id="disabled"),
         pytest.param("true", ("0", "0"), ("1000", "10"), "otlp", "false", id="zero-intervals"),
         pytest.param("true", ("0", "17"), ("1000", "17"), "otlp", "true", id="dedicated-exporter"),
-        pytest.param("true", ("0", "17"), ("1000", "17"), "none", "true", id="otlp-disabled"),
+        pytest.param("true", ("0", "17"), ("1000", "17"), "none", "false", id="otlp-disabled"),
     ],
 )
 def test_environment_startup_reports_effective_profiling_settings(
