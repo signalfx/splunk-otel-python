@@ -350,18 +350,11 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
             def shutdown(self):
                 assert timers and all(not timer.thread.is_alive() for timer in timers)
 
-        configured_exporters = []
-
-        def _create_application_export_processor(exporter):
-            configured_exporters.append(exporter)
-            return SimpleLogRecordProcessor(exporter)
-
         SplunkDistro().configure()
         SplunkConfigurator().configure(
             log_record_processors=[LogNormalizer()],
-            export_log_record_processor=_create_application_export_processor,
+            export_log_record_processor=SimpleLogRecordProcessor,
         )
-        assert len(configured_exporters) == 1
         get_logger("application").emit(body="application event")
         sleep(0.12)
         get_logger_provider().shutdown()
@@ -384,6 +377,85 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
     assert [(path, scope) for path, scope, body in records if body == "application event"] == [
         ("/application", "otel.profiling")
     ]
+
+
+@pytest.mark.parametrize(
+    "override", [pytest.param(True, id="dedicated-export"), pytest.param(False, id="shared-export")]
+)
+@pytest.mark.parametrize("processor_option", ["export_log_record_processor", "log_record_processors"])
+def test_profile_export_with_custom_export_processor(logs_receiver, override, processor_option):
+    endpoint, requests = logs_receiver
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+        NO_PROXY="127.0.0.1",
+        OTEL_SERVICE_NAME="profiling-custom-processor-test",
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL="http/protobuf",
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=f"{endpoint}/application",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
+        SPLUNK_PROFILER_ENABLED="true",
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL="10",
+    )
+    if override:
+        env["SPLUNK_PROFILER_LOGS_ENDPOINT"] = f"{endpoint}/profiling"
+
+    script = dedent("""\
+        import sys
+        from time import sleep
+        from opentelemetry._logs import get_logger
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+        from splunk_otel.configurator import SplunkConfigurator
+        from splunk_otel.distro import SplunkDistro
+
+        class RedactingExportProcessor(SimpleLogRecordProcessor):
+            def on_emit(self, record):
+                if record.instrumentation_scope.name == "otel.profiling":
+                    record.log_record.body = "[redacted]"
+                super().on_emit(record)
+
+        SplunkDistro().configure()
+        processor_option, endpoint = sys.argv[1:]
+        if processor_option == "log_record_processors":
+            extra_exporter = OTLPLogExporter(endpoint=f"{endpoint}/extra-application")
+            SplunkConfigurator().configure(log_record_processors=[RedactingExportProcessor(extra_exporter)])
+        else:
+            SplunkConfigurator().configure(export_log_record_processor=RedactingExportProcessor)
+        get_logger("application").emit(body="application event")
+        sleep(0.12)
+        """)
+    result = subprocess.run(
+        [sys.executable, "-c", script, processor_option, endpoint],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    records = {
+        (path, scope_logs.scope.name, record.body.string_value)
+        for path, _, request in requests
+        for resource_logs in request.resource_logs
+        for scope_logs in resource_logs.scope_logs
+        for record in scope_logs.log_records
+    }
+    application_paths = {"/application"}
+    if processor_option == "log_record_processors":
+        application_paths.add("/extra-application")
+    expected = {(path, "application", "application event") for path in application_paths}
+    diagnostic = "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT"
+    if override:
+        assert {(path, scope) for path, scope, _ in records} == {(path, "application") for path in application_paths}
+        assert diagnostic in result.stderr
+        assert processor_option in result.stderr
+    else:
+        expected.update((path, "otel.profiling", "[redacted]") for path in application_paths)
+        assert diagnostic not in result.stderr
+    assert records == expected
 
 
 @pytest.mark.parametrize(
@@ -423,7 +495,6 @@ def test_http_profiling_override_uses_only_a_standard_session(logs_receiver, tra
         from opentelemetry.exporter.otlp.proto.http import _common
         from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
         from opentelemetry.sdk.trace import SynchronousMultiSpanProcessor
         from opentelemetry.sdk.trace.export import SimpleSpanProcessor
         from requests import Session
@@ -442,7 +513,6 @@ def test_http_profiling_override_uses_only_a_standard_session(logs_receiver, tra
         session.headers["X-Test-Logs"] = "from-application-session"
         nested = SynchronousMultiSpanProcessor()
         nested.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=f"{endpoint}/traces", session=session)))
-        extra_logs = SimpleLogRecordProcessor(OTLPLogExporter(endpoint=f"{endpoint}/extra-application", session=session))
 
         log_arguments = {"endpoint": f"{endpoint}/application"}
         uses_credential_provider = transport.startswith("OTEL_")
@@ -467,7 +537,6 @@ def test_http_profiling_override_uses_only_a_standard_session(logs_receiver, tra
         SplunkDistro().configure()
         SplunkConfigurator().configure(
             exporter_args_map={OTLPLogExporter: log_arguments},
-            log_record_processors=[extra_logs],
             span_processors=[nested],
         )
         assert credential_calls == ([session] if uses_credential_provider else [])
@@ -498,7 +567,6 @@ def test_http_profiling_override_uses_only_a_standard_session(logs_receiver, tra
     }
     expected = {
         ("/application", None if transport == "standard" else "from-application-session", "application"),
-        ("/extra-application", "from-application-session", "application"),
     }
     if transport == "standard":
         expected.add(("/profiling", None, "otel.profiling"))

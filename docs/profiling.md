@@ -50,11 +50,20 @@ through the override. Application telemetry uses its configured exporters.
 
 For programmatic SDK configuration, `exporter_args_map` entries for the selected
 built-in OTLP log exporter class apply to profiling. Settings for custom exporter
-classes and custom `export_log_record_processor` factories apply to application logs.
+classes apply to application logs.
+
+The dedicated profiling exporter supports standalone redaction processors
+registered through `log_record_processors`. These processors edit records and
+leave export to the profiling provider.
+
+The distro logs a diagnostic and skips automatic profiling through the
+endpoint override when the SDK uses a custom `export_log_record_processor`
+factory or when `log_record_processors` contains a `SimpleLogRecordProcessor`,
+`BatchLogRecordProcessor`, or a subclass of either. Application logs use
+their configured processors.
 
 The dedicated provider batches profiles with the SDK's standard log processor.
-Custom SDK log processors can redact profiles before export. Calling
-`force_flush()` on the application logger provider flushes application logs
+Calling `force_flush()` on the application logger provider flushes application logs
 first and passes the remaining timeout to the profiling provider. The SDK batch
 processor can run past that timeout on a slow endpoint. When the application
 logger provider shuts down, the distro stops sampling, then drains application

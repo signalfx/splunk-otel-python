@@ -89,6 +89,7 @@ class SplunkConfigurator(_OTelSDKConfigurator):
                 arguments=kwargs.get("exporter_args_map") or {},
                 log_record_processors=processors,
                 protocol=protocol,
+                export_log_record_processor=kwargs.get("export_log_record_processor"),
             )
             # Stop sampling before the SDK shuts down the shared log processors.
             stop_sampling = _ProfileLoggingHook(on_shutdown=profiling_export.lifecycle.stop_sampling)

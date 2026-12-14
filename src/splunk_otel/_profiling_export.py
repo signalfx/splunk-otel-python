@@ -107,11 +107,7 @@ class _ProfileLoggingHook(LogRecordProcessor):
 
 class _ProfileLogProcessing(LogRecordProcessor):
     def __init__(self, processors: Sequence[LogRecordProcessor]) -> None:
-        self._processors = tuple(
-            processor
-            for processor in processors
-            if not isinstance(processor, (BatchLogRecordProcessor, SimpleLogRecordProcessor))
-        )
+        self._processors = tuple(processors)
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
         for processor in self._processors:
@@ -130,9 +126,31 @@ class _ProfilingExport:
     arguments: ExporterArgsMap
     log_record_processors: Sequence[LogRecordProcessor]
     protocol: str
+    export_log_record_processor: Callable[[LogRecordExporter], LogRecordProcessor] | None
     lifecycle: _ProfileLoggingLifecycle = field(default_factory=_ProfileLoggingLifecycle, init=False)
 
     def create_profiling_provider(self, endpoint: str, resource: Resource) -> LoggerProvider | None:
+        # A custom export processor can be the only place that redacts profiles.
+        processor_factory = self.export_log_record_processor
+        if (
+            processor_factory is not None
+            and processor_factory is not BatchLogRecordProcessor
+            and processor_factory is not SimpleLogRecordProcessor
+        ):
+            _logger.warning(
+                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because the SDK uses a "
+                "custom export_log_record_processor. Use standalone redaction processors in log_record_processors."
+            )
+            return None
+        if any(
+            isinstance(processor, (BatchLogRecordProcessor, SimpleLogRecordProcessor))
+            for processor in self.log_record_processors
+        ):
+            _logger.warning(
+                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because log_record_processors "
+                "contains an exporting processor. Use standalone redaction processors in log_record_processors."
+            )
+            return None
         if self.protocol == "http/protobuf":
             exporter = _create_http_exporter(self.arguments, endpoint)
         elif self.protocol == "grpc":
