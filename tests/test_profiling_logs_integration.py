@@ -262,7 +262,7 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
         assert ("profiling.instrumentation.source" in result.stdout) == (logs_exporter == "console")
 
 
-def test_profile_payloads_pass_through_sdk_log_processors(logs_receiver):
+def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver):
     endpoint, requests = logs_receiver
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env.update(
@@ -280,14 +280,19 @@ def test_profile_payloads_pass_through_sdk_log_processors(logs_receiver):
     )
     script = dedent("""\
         from time import sleep
+        from opentelemetry._logs import get_logger
         from opentelemetry.sdk._logs import LogRecordProcessor
+        from opentelemetry.sdk.util.instrumentation import InstrumentationScope
         from splunk_otel.configurator import SplunkConfigurator
         from splunk_otel.distro import SplunkDistro
 
-        class ProfileRedactor(LogRecordProcessor):
+        class LogNormalizer(LogRecordProcessor):
             def on_emit(self, record):
                 if record.instrumentation_scope.name == "otel.profiling":
                     record.log_record.body = "[redacted]"
+                    record.instrumentation_scope = InstrumentationScope("normalized.profiling")
+                elif record.instrumentation_scope.name == "application":
+                    record.instrumentation_scope = InstrumentationScope("otel.profiling")
 
             def force_flush(self, timeout_millis=30000):
                 return True
@@ -296,7 +301,8 @@ def test_profile_payloads_pass_through_sdk_log_processors(logs_receiver):
                 pass
 
         SplunkDistro().configure()
-        SplunkConfigurator().configure(log_record_processors=[ProfileRedactor()])
+        SplunkConfigurator().configure(log_record_processors=[LogNormalizer()])
+        get_logger("application").emit(body="application event")
         sleep(0.12)
         """)
     result = subprocess.run(
@@ -304,17 +310,19 @@ def test_profile_payloads_pass_through_sdk_log_processors(logs_receiver):
     )
     assert result.returncode == 0, result.stderr
 
-    profiles = [
-        (path, record)
+    records = [
+        (path, scope_logs.scope.name, record.body.string_value)
         for path, _, request in requests
         for resource_logs in request.resource_logs
         for scope_logs in resource_logs.scope_logs
-        if scope_logs.scope.name == "otel.profiling"
         for record in scope_logs.log_records
     ]
-    assert profiles, result.stderr
-    assert {path for path, _ in profiles} == {"/profiling"}
-    assert all(record.body.string_value == "[redacted]" for _, record in profiles), "Unredacted profile exported"
+    assert {(path, body) for path, scope, body in records if scope == "normalized.profiling"} == {
+        ("/profiling", "[redacted]")
+    }
+    assert [(path, scope) for path, scope, body in records if body == "application event"] == [
+        ("/application", "otel.profiling")
+    ]
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,7 @@ from opentelemetry._logs import get_logger_provider
 from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 
 from splunk_otel._logging import log_exception
-from splunk_otel.profile import _SCOPE_NAME
+from splunk_otel.profile import _SCOPE_NAME, _ProfilingLogRecord
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,13 +57,13 @@ class _ProfilingLogProcessor(LogRecordProcessor):
         if processor is not None:
             _shutdown_profiling_processor(processor)
 
-    def _processor_for_scope(self, scope: InstrumentationScope | None) -> LogRecordProcessor | None:
-        if scope is not None and scope.name == _SCOPE_NAME and self._dedicated_export_active():
+    def _processor_for(self, *, is_profiling: bool) -> LogRecordProcessor | None:
+        if is_profiling and self._dedicated_export_active():
             return self._profiling_processor
         return self._application_processor
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
-        processor = self._processor_for_scope(log_record.instrumentation_scope)
+        processor = self._processor_for(is_profiling=isinstance(log_record, _ProfilingLogRecord))
         if processor is not None:
             processor.on_emit(log_record)
 
@@ -75,7 +75,9 @@ class _ProfilingLogProcessor(LogRecordProcessor):
         severity_number: SeverityNumber | None = None,
         event_name: str | None = None,
     ) -> bool:
-        processor = self._processor_for_scope(instrumentation_scope)
+        processor = self._processor_for(
+            is_profiling=instrumentation_scope is not None and instrumentation_scope.name == _SCOPE_NAME
+        )
         return processor is not None and processor.enabled(
             context=context,
             instrumentation_scope=instrumentation_scope,
