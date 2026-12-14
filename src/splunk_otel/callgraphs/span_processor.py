@@ -49,6 +49,7 @@ class CallgraphsSpanProcessor(SpanProcessor):
     ):
         self._span_id_to_trace_id: dict[int, int] = {}
         self._lock = threading.Lock()
+        self._closed = False
         self._profiler = ProfilingContext(
             resource,
             sampling_interval,
@@ -67,21 +68,17 @@ class CallgraphsSpanProcessor(SpanProcessor):
         if not _should_process_context(parent_context):
             return
 
-        ctx_baggage = baggage.get_baggage(_SPLUNK_TRACE_SNAPSHOT_VOLUME, parent_context)
-
-        if ctx_baggage is None:
+        if baggage.get_baggage(_SPLUNK_TRACE_SNAPSHOT_VOLUME, parent_context) != "highest":
             return
 
-        if ctx_baggage == "highest":
+        with self._lock:
+            if self._closed:
+                return
             span.set_attribute("splunk.snapshot.profiling", True)
-
             span_ctx = span.get_span_context()
-
             if span_ctx is None:
                 return
-
-            with self._lock:
-                self._span_id_to_trace_id[span_ctx.span_id] = span_ctx.trace_id
+            self._span_id_to_trace_id[span_ctx.span_id] = span_ctx.trace_id
             self._profiler._timer.start()  # noqa: SLF001
 
     def on_end(self, span: ReadableSpan) -> None:
@@ -92,19 +89,17 @@ class CallgraphsSpanProcessor(SpanProcessor):
 
     def _pause_snapshot_after_span(self, span: ReadableSpan) -> None:
         span_id = cast("SpanContext", span.get_span_context()).span_id
-        trace_id = self._span_id_to_trace_id.get(span_id)
-
-        if trace_id is None:
-            return
-
         with self._lock:
-            self._span_id_to_trace_id.pop(span_id, None)
-
-            if len(self._span_id_to_trace_id) == 0:
+            if self._span_id_to_trace_id.pop(span_id, None) is None:
+                return
+            if not self._span_id_to_trace_id:
                 # Let on_end log failures after releasing the bookkeeping lock.
                 self._profiler._timer.pause_after(60.0)  # noqa: SLF001
 
     def shutdown(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._span_id_to_trace_id.clear()
         self._profiler.stop()
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:

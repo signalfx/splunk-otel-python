@@ -46,9 +46,11 @@ _logger = logging.getLogger(__name__)
 
 
 def configure_environment_profiling(
-    env: Env, *, profiling_export: _ProfilingExport | None = None
+    env: Env, *, profiling_endpoint: str | None = None, profiling_export: _ProfilingExport | None = None
 ) -> ProfilingStartupResult:
-    profiling = _start_environment_profilers(env, profiling_export=profiling_export)
+    profiling = _start_environment_profilers(
+        env, profiling_endpoint=profiling_endpoint, profiling_export=profiling_export
+    )
     if profiling.snapshot_interval_millis is None:
         try:
             _set_global_snapshot_selector(None)
@@ -57,22 +59,24 @@ def configure_environment_profiling(
     return profiling
 
 
-def _start_environment_profilers(env: Env, *, profiling_export: _ProfilingExport | None) -> ProfilingStartupResult:
+def _start_environment_profilers(
+    env: Env, *, profiling_endpoint: str | None, profiling_export: _ProfilingExport | None
+) -> ProfilingStartupResult:
     continuous_enabled = env.is_true(SPLUNK_PROFILER_ENABLED)
     snapshot_enabled = env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)
     if not (continuous_enabled or snapshot_enabled):
         return ProfilingStartupResult()
 
-    endpoint = env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
+    override_requested = bool(env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT))
     profile_provider = None
     try:
         resource = _mk_resource(env.getval(OTEL_SERVICE_NAME))
         logger = _get_profiling_logger()
-        if endpoint:
-            if profiling_export is None or not logger.enabled():
-                _logger.warning("SPLUNK_PROFILER_LOGS_ENDPOINT requires an enabled SDK profiling logger")
-                return ProfilingStartupResult()
-            profile_provider = profiling_export.create_profiling_provider(endpoint, resource)
+        if override_requested and (not logger.enabled() or (profiling_endpoint and profiling_export is None)):
+            _logger.warning("SPLUNK_PROFILER_LOGS_ENDPOINT requires an enabled SDK profiling logger")
+            return ProfilingStartupResult()
+        if profiling_endpoint and profiling_export is not None:
+            profile_provider = profiling_export.create_profiling_provider(profiling_endpoint, resource)
             if profile_provider is None:
                 return ProfilingStartupResult()
             logger = _get_profiling_logger(profile_provider)
@@ -81,7 +85,9 @@ def _start_environment_profilers(env: Env, *, profiling_export: _ProfilingExport
             _ProfileLogging(profile_provider, ()).shutdown()
         log_exception(
             _logger,
-            "Failed to configure SPLUNK_PROFILER_LOGS_ENDPOINT" if endpoint else "Failed to configure profiling logs",
+            "Failed to configure SPLUNK_PROFILER_LOGS_ENDPOINT"
+            if override_requested
+            else "Failed to configure profiling logs",
         )
         return ProfilingStartupResult()
 
@@ -102,7 +108,7 @@ def _start_environment_profilers(env: Env, *, profiling_export: _ProfilingExport
     return ProfilingStartupResult(
         continuous_interval_millis=continuous[1] if continuous is not None else None,
         snapshot_interval_millis=snapshot[1] if snapshot is not None else None,
-        profiling_exporter_endpoint=endpoint or None,
+        profiling_exporter_endpoint=profiling_endpoint,
     )
 
 

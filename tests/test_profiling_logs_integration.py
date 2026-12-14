@@ -47,7 +47,7 @@ def logs_receiver():
 
 
 @pytest.mark.parametrize(
-    ("interval", "snapshot_enabled", "override", "profile_source", "flush_mode"),
+    ("interval", "snapshot_enabled", "override", "profile_source", "check"),
     [
         pytest.param("10", "false", True, "continuous", "exit", id="continuous"),
         pytest.param("0", "false", True, None, "exit", id="invalid-interval"),
@@ -55,10 +55,13 @@ def logs_receiver():
         pytest.param("10", "false", False, "continuous", "exit", id="shared-exporter"),
         pytest.param("10", "false", True, "continuous", "flush", id="force-flush"),
         pytest.param("10", "false", True, "continuous", "slow-profile", id="force-flush-application-first"),
+        pytest.param("10", "false", True, "continuous", "slow-exit", id="shutdown-application-first"),
+        pytest.param("10", "false", True, "continuous", "sdk-provider", id="sdk-logger-provider-from-environment"),
+        pytest.param("10", "true", True, "snapshot", "snapshot-shutdown", id="selected-span-after-provider-shutdown"),
     ],
 )
 def test_environment_profile_logs_use_the_configured_endpoint(
-    logs_receiver, interval, snapshot_enabled, override, profile_source, flush_mode
+    logs_receiver, interval, snapshot_enabled, override, profile_source, check
 ):
     endpoint, requests = logs_receiver
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
@@ -72,13 +75,16 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         OTEL_EXPORTER_OTLP_LOGS_HEADERS="x-test-logs=enabled",
         OTEL_BLRP_SCHEDULE_DELAY="60000",
         OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
-        SPLUNK_PROFILER_ENABLED="true",
+        SPLUNK_PROFILER_ENABLED=str(check != "snapshot-shutdown").lower(),
         SPLUNK_PROFILER_CALL_STACK_INTERVAL=interval,
         SPLUNK_SNAPSHOT_PROFILER_ENABLED=snapshot_enabled,
     )
-    profile_path = "/slow-profiling" if flush_mode == "slow-profile" else "/profiling"
+    slow_profiling = check in {"slow-profile", "slow-exit"}
+    profile_path = "/slow-profiling" if slow_profiling else "/profiling"
     if override:
         env["SPLUNK_PROFILER_LOGS_ENDPOINT"] = f"{endpoint}{profile_path}"
+    if check == "sdk-provider":
+        env["OTEL_PYTHON_LOGGER_PROVIDER"] = "sdk_logger_provider"
 
     script = dedent("""\
         import os
@@ -90,8 +96,8 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         from opentelemetry.instrumentation.auto_instrumentation import initialize
         from splunk_otel import profile
 
-        flush_mode = sys.argv[1]
-        if flush_mode != "exit":
+        check = sys.argv[1]
+        if check in {"flush", "slow-profile"}:
             sample_buffered = Event()
             tick = profile._ProfileScraper.tick
 
@@ -104,20 +110,26 @@ def test_environment_profile_logs_use_the_configured_endpoint(
 
         initialize()
         get_logger("application").emit(LogRecord(body="application event"))
-        if flush_mode != "exit":
+        if check in {"flush", "slow-profile"}:
             assert sample_buffered.wait(timeout=5)
-            if flush_mode == "slow-profile":
+            if check == "slow-profile":
                 get_logger_provider().force_flush(timeout_millis=1000)
             else:
                 assert get_logger_provider().force_flush()
             # Verify the flush before any process-exit callbacks can export the sample.
             os._exit(0)
         context = baggage.set_baggage("splunk.trace.snapshot.volume", "highest")
-        with trace.get_tracer("test").start_as_current_span("profile work", context=context):
+        tracer = trace.get_tracer("test")
+        with tracer.start_as_current_span("profile work", context=context) as span:
             sleep(0.12)
+        if check == "snapshot-shutdown":
+            assert span.attributes["splunk.snapshot.profiling"] is True
+            get_logger_provider().shutdown()
+            with tracer.start_as_current_span("after profiler shutdown", context=context) as later_span:
+                assert "splunk.snapshot.profiling" not in later_span.attributes
         """)
     result = subprocess.run(
-        [sys.executable, "-c", script, flush_mode],
+        [sys.executable, "-c", script, check],
         env=env,
         capture_output=True,
         text=True,
@@ -135,7 +147,7 @@ def test_environment_profile_logs_use_the_configured_endpoint(
     ]
     assert [path for path, _, record in records if record.body.string_value == "application event"] == ["/application"]
     assert {header for _, header, _ in requests} == {"enabled"}
-    if flush_mode == "slow-profile":
+    if slow_profiling:
         assert [path for path, _, _ in requests] == ["/application", profile_path]
 
     source_by_path = {
@@ -158,8 +170,8 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         pytest.param("none", True, False, id="programmatic-exporter-selection"),
         pytest.param("otlp", True, True, id="preinstalled-logger-provider"),
         pytest.param("otlp,console", True, False, id="console-with-dedicated-profiler"),
-        pytest.param("console", True, False, id="general-protocol-with-console-application-logs"),
-        pytest.param("custom_http", True, False, id="subclass-options-apply-to-application-logs"),
+        pytest.param("console", True, False, id="console-profiles-stay-local"),
+        pytest.param("custom_http", True, False, id="custom-exporter-keeps-profile-logs"),
         pytest.param("custom_http_no_args", True, False, id="otlp-exporter-subclass-with-no-argument-constructor"),
     ],
 )
@@ -280,13 +292,13 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
             else ("/application", "from-sdk")
         )
         expected.add((application_path, header, "application"))
-    if profiles_enabled and not preinstalled_provider:
-        profile_header = "from-environment" if logs_exporter.startswith("custom_http") else "from-sdk"
-        expected.add(("/profiling", profile_header, "otel.profiling"))
+        if profiles_enabled and not preinstalled_provider:
+            profile_path = application_path if logs_exporter.startswith("custom_http") else "/profiling"
+            expected.add((profile_path, header, "otel.profiling"))
     assert scopes == expected
     if "console" in logs_exporter:
         assert "application event" in result.stdout
-        assert "profiling.instrumentation.source" not in result.stdout
+        assert ("profiling.instrumentation.source" in result.stdout) == (logs_exporter == "console")
 
 
 def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver):

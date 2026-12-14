@@ -318,7 +318,7 @@ SETTINGS: list[dict[str, str]] = [
         "property": "splunk.profiler.logs.endpoint",
         "env": "SPLUNK_PROFILER_LOGS_ENDPOINT",
         "description": (
-            "Override the profile logs endpoint during automatic startup when the SDK can use a dedicated OTLP exporter."
+            "Override the profile logs endpoint during automatic startup when a built-in OTLP logs exporter is selected."
         ),
         "default": "",
         "type": TYPE_STRING,

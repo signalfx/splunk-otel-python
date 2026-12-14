@@ -35,23 +35,31 @@ If the interval is zero or negative, the agent logs an error and leaves that
 profiler disabled.
 
 During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
-logger provider when the SDK profiling logger is enabled. Both profiling modes
-use the dedicated logger and its exporter. `OTEL_LOGS_EXPORTER=otlp_proto_http`
-sets HTTP for profiles, and `OTEL_LOGS_EXPORTER=otlp_proto_grpc` sets gRPC.
-With `otlp` or no built-in OTLP exporter selection, the profiler uses
-`OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, then `OTEL_EXPORTER_OTLP_PROTOCOL`,
-then defaults to gRPC. It uses standard OTLP settings, including headers and
-TLS options, and `exporter_args_map` options for the selected built-in OTLP log
-exporter class. The HTTP exporter owns a standard session. If an OTLP/HTTP
-credential provider is configured or the SDK options supply a custom session or
-transport, the distro logs a diagnostic and skips automatic profiling through
-the override. Application telemetry uses its configured exporters.
+logger provider for both profiling modes when the distro configures the SDK
+logger provider, the profiling logger is enabled, and a built-in OTLP logs
+exporter is selected. With only console or custom log exporters, profiles use
+the configured application logger. `OTEL_LOGS_EXPORTER=otlp_proto_http` sets
+HTTP for profiles, and `OTEL_LOGS_EXPORTER=otlp_proto_grpc` sets gRPC. With
+`otlp`, the profiler uses `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, then
+`OTEL_EXPORTER_OTLP_PROTOCOL`, then defaults to gRPC. The profiler uses standard
+OTLP settings, including
+headers and TLS options. The HTTP exporter owns a standard session. If an
+OTLP/HTTP credential provider is configured or the SDK options supply a custom
+session or transport, the distro logs a diagnostic and skips automatic profiling
+through the override. Application telemetry uses its configured exporters.
+
+For programmatic SDK configuration, `exporter_args_map` entries for the selected
+built-in OTLP log exporter class apply to profiling. Settings for custom exporter
+classes and custom `export_log_record_processor` factories apply to application logs.
 
 The dedicated provider batches profiles with the SDK's standard log processor.
 Custom SDK log processors can redact profiles before export. Calling
 `force_flush()` on the application logger provider flushes application logs
-first and gives the profiling provider the remaining timeout. Manual
-`start_profiling()` uses the application logger.
+first and passes the remaining timeout to the profiling provider. The SDK batch
+processor can run past that timeout on a slow endpoint. When the application
+logger provider shuts down, the distro stops sampling, then drains application
+logs before it drains the profiling provider. Manual `start_profiling()` uses
+the application logger.
 
 ### YAML configuration
 

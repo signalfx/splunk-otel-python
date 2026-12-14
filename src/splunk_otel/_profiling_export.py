@@ -33,16 +33,22 @@ class _ProfileLogging:
     provider: LoggerProvider
     stop_samplers: tuple[Callable[[], None], ...]
 
-    def shutdown(self) -> None:
+    def stop_sampling(self) -> None:
         for stop in self.stop_samplers:
             try:
                 stop()
             except Exception:  # noqa: BLE001
                 log_exception(_logger, "Failed to stop sampling before closing the profiling exporter")
+
+    def close_provider(self) -> None:
         try:
             self.provider.shutdown()
         except Exception:  # noqa: BLE001
             log_exception(_logger, "Failed to close the profiling logger provider")
+
+    def shutdown(self) -> None:
+        self.stop_sampling()
+        self.close_provider()
 
 
 class _ProfileLoggingLifecycle:
@@ -62,13 +68,20 @@ class _ProfileLoggingLifecycle:
         profile_logging = self._logging
         return profile_logging is None or profile_logging.provider.force_flush(timeout_millis)
 
-    def shutdown(self) -> None:
+    def stop_sampling(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            if self._logging is not None:
+                self._logging.stop_sampling()
+
+    def close_provider(self) -> None:
         with self._lock:
             profile_logging = self._logging
             self._logging = None
-            self._closed = True
         if profile_logging is not None:
-            profile_logging.shutdown()
+            profile_logging.close_provider()
 
 
 class _ProfileLoggingHook(LogRecordProcessor):
@@ -116,19 +129,18 @@ class _ProfileLogProcessing(LogRecordProcessor):
 class _ProfilingExport:
     arguments: ExporterArgsMap
     log_record_processors: Sequence[LogRecordProcessor]
-    log_exporter_names: Sequence[str]
+    protocol: str
     lifecycle: _ProfileLoggingLifecycle = field(default_factory=_ProfileLoggingLifecycle, init=False)
 
     def create_profiling_provider(self, endpoint: str, resource: Resource) -> LoggerProvider | None:
-        protocol = _profiling_protocol(self.log_exporter_names)
-        if protocol == "http/protobuf":
+        if self.protocol == "http/protobuf":
             exporter = _create_http_exporter(self.arguments, endpoint)
-        elif protocol == "grpc":
+        elif self.protocol == "grpc":
             from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GrpcLogExporter
 
             exporter = GrpcLogExporter(**{**self.arguments.get(GrpcLogExporter, {}), "endpoint": endpoint})
         else:
-            _logger.warning("Unsupported OTLP logs protocol %r for SPLUNK_PROFILER_LOGS_ENDPOINT", protocol)
+            _logger.warning("Unsupported OTLP logs protocol %r for SPLUNK_PROFILER_LOGS_ENDPOINT", self.protocol)
             return None
         if exporter is None:
             return None
@@ -143,15 +155,15 @@ class _ProfilingExport:
         return provider
 
 
-def _profiling_protocol(log_exporter_names: Sequence[str]) -> str:
+def _profiling_protocol(log_exporter_names: Sequence[str]) -> str | None:
     configured_names = (*log_exporter_names, *getenv(OTEL_LOGS_EXPORTER, "").split(","))
     explicit_protocols = {"otlp_proto_http": "http/protobuf", "otlp_proto_grpc": "grpc"}
     for name in map(str.strip, configured_names):
         if name == "otlp":
-            break
+            return (getenv(OTEL_EXPORTER_OTLP_LOGS_PROTOCOL) or getenv(OTEL_EXPORTER_OTLP_PROTOCOL) or "grpc").strip()
         if name in explicit_protocols:
             return explicit_protocols[name]
-    return (getenv(OTEL_EXPORTER_OTLP_LOGS_PROTOCOL) or getenv(OTEL_EXPORTER_OTLP_PROTOCOL) or "grpc").strip()
+    return None
 
 
 def _create_http_exporter(arguments: ExporterArgsMap, endpoint: str) -> LogRecordExporter | None:

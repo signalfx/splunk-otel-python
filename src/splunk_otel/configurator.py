@@ -30,7 +30,7 @@ from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel._logging import log_exception
-from splunk_otel._profiling_export import _ProfileLoggingHook, _ProfilingExport
+from splunk_otel._profiling_export import _ProfileLoggingHook, _ProfilingExport, _profiling_protocol
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import (
     SPLUNK_PROFILER_ENABLED,
@@ -76,31 +76,40 @@ class SplunkConfigurator(_OTelSDKConfigurator):
             _configure_declarative(config_file, env, **kwargs)
             return
 
+        endpoint = env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
+        protocol = None
+        if endpoint and (env.is_true(SPLUNK_PROFILER_ENABLED) or env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)):
+            protocol = _profiling_protocol(kwargs.get("log_exporter_names") or ())
+
         profiling_export = None
-        if env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT) and (
-            env.is_true(SPLUNK_PROFILER_ENABLED) or env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED)
-        ):
-            previous_logger_provider = get_logger_provider()
+        stop_sampling = None
+        if protocol is not None:
             processors = tuple(kwargs.get("log_record_processors") or ())
             profiling_export = _ProfilingExport(
                 arguments=kwargs.get("exporter_args_map") or {},
                 log_record_processors=processors,
-                log_exporter_names=tuple(kwargs.get("log_exporter_names") or ()),
+                protocol=protocol,
             )
-            # Close profile logging before shutting down the shared log processors.
-            kwargs["log_record_processors"] = (
-                _ProfileLoggingHook(on_shutdown=profiling_export.lifecycle.shutdown),
-                *processors,
-            )
+            # Stop sampling before the SDK shuts down the shared log processors.
+            stop_sampling = _ProfileLoggingHook(on_shutdown=profiling_export.lifecycle.stop_sampling)
+            kwargs["log_record_processors"] = (stop_sampling, *processors)
         super()._configure(**kwargs)
         if profiling_export is not None:
             application_provider = get_logger_provider()
-            if application_provider is previous_logger_provider or not isinstance(application_provider, LoggerProvider):
+            # The SDK keeps any global provider installed before configuration.
+            if not isinstance(application_provider, LoggerProvider) or stop_sampling not in getattr(
+                application_provider._multi_log_record_processor,  # noqa: SLF001
+                "_log_record_processors",
+                (),
+            ):
                 profiling_export = None
             else:
-                # The SDK registers application exporters during configuration. Flush profiles after them.
+                # Drain the profiling provider after the application exporters.
                 application_provider.add_log_record_processor(
-                    _ProfileLoggingHook(on_force_flush=profiling_export.lifecycle.force_flush)
+                    _ProfileLoggingHook(
+                        on_force_flush=profiling_export.lifecycle.force_flush,
+                        on_shutdown=profiling_export.lifecycle.close_provider,
+                    )
                 )
         _configure_server_timing_and_logging(
             env,
@@ -113,7 +122,9 @@ class SplunkConfigurator(_OTelSDKConfigurator):
         tracer_provider = trace.get_tracer_provider()
         resource = tracer_provider.resource if isinstance(tracer_provider, SDKTracerProvider) else None
         # Profiling startup errors need the log handler installed above.
-        profiling = configure_environment_profiling(env, profiling_export=profiling_export)
+        profiling = configure_environment_profiling(
+            env, profiling_endpoint=endpoint if protocol is not None else None, profiling_export=profiling_export
+        )
         if resource is not None:
             start_opamp(resource, env=env, profiling=profiling)
 
