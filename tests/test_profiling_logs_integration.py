@@ -42,16 +42,17 @@ def logs_receiver():
 
 
 @pytest.mark.parametrize(
-    ("interval", "snapshot_enabled", "override", "profile_source"),
+    ("interval", "snapshot_enabled", "override", "profile_source", "force_flush"),
     [
-        pytest.param("10", "false", True, "continuous", id="continuous"),
-        pytest.param("0", "false", True, None, id="invalid-interval"),
-        pytest.param("0", "true", True, "snapshot", id="snapshot-with-invalid-continuous-interval"),
-        pytest.param("10", "false", False, "continuous", id="shared-exporter"),
+        pytest.param("10", "false", True, "continuous", False, id="continuous"),
+        pytest.param("0", "false", True, None, False, id="invalid-interval"),
+        pytest.param("0", "true", True, "snapshot", False, id="snapshot-with-invalid-continuous-interval"),
+        pytest.param("10", "false", False, "continuous", False, id="shared-exporter"),
+        pytest.param("10", "false", True, "continuous", True, id="force-flush"),
     ],
 )
 def test_environment_profile_logs_use_the_configured_endpoint(
-    logs_receiver, interval, snapshot_enabled, override, profile_source
+    logs_receiver, interval, snapshot_enabled, override, profile_source, force_flush
 ):
     endpoint, requests = logs_receiver
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
@@ -73,19 +74,44 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         env["SPLUNK_PROFILER_LOGS_ENDPOINT"] = f"{endpoint}/profiling"
 
     script = dedent("""\
+        import os
+        import sys
+        from threading import Event
         from time import sleep
         from opentelemetry import baggage, trace
-        from opentelemetry._logs import LogRecord, get_logger
+        from opentelemetry._logs import LogRecord, get_logger, get_logger_provider
         from opentelemetry.instrumentation.auto_instrumentation import initialize
+        from splunk_otel import profile
+
+        force_flush = sys.argv[1] == "true"
+        if force_flush:
+            sample_buffered = Event()
+            tick = profile._ProfileScraper.tick
+
+            def _record_profile_sample(scraper):
+                tick(scraper)
+                sample_buffered.set()
+
+            profile._ProfileScraper.tick = _record_profile_sample
 
         initialize()
         get_logger("application").emit(LogRecord(body="application event"))
+        if force_flush:
+            assert sample_buffered.wait(timeout=5)
+            assert get_logger_provider().force_flush()
+            # Verify the flush before any process-exit callbacks can export the sample.
+            os._exit(0)
         context = baggage.set_baggage("splunk.trace.snapshot.volume", "highest")
         with trace.get_tracer("test").start_as_current_span("profile work", context=context):
             sleep(0.12)
         """)
     result = subprocess.run(
-        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=15, check=False
+        [sys.executable, "-c", script, str(force_flush).lower()],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
 
@@ -117,6 +143,10 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         pytest.param("otlp", False, False, id="disabled-profile-logger"),
         pytest.param("none", True, False, id="programmatic-exporter-selection"),
         pytest.param("otlp", True, True, id="preinstalled-logger-provider"),
+        pytest.param("otlp,console", True, False, id="console-with-dedicated-profiler"),
+        pytest.param("console", True, False, id="console-without-dedicated-profiler"),
+        pytest.param("custom_http", True, False, id="otlp-exporter-subclass"),
+        pytest.param("custom_http_shared", True, False, id="otlp-exporter-subclass-with-shared-session"),
     ],
 )
 def test_dedicated_profile_exporter_uses_sdk_log_configuration(
@@ -143,8 +173,10 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
     script = dedent("""\
         import sys
         from time import sleep
+        from types import SimpleNamespace
         from opentelemetry._logs import LogRecord, get_logger, set_logger_provider
         from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.sdk import _configuration
         from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         from opentelemetry.sdk._logs._internal import _LoggerConfig
@@ -156,6 +188,28 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
         def configure_logger(scope):
             return _LoggerConfig(is_enabled=scope.name != "otel.profiling" or profiles_enabled == "true")
 
+        exporter_type = OTLPLogExporter
+        if logs_exporter.startswith("custom_http"):
+            from requests import Session
+
+            session = Session() if logs_exporter == "custom_http_shared" else None
+
+            class CustomHttpExporter(OTLPLogExporter):
+                def __init__(self, **kwargs):
+                    if session is not None:
+                        kwargs["session"] = session
+                    super().__init__(**kwargs)
+
+            exporter_type = CustomHttpExporter
+            sdk_entry_points = _configuration.entry_points
+
+            def _fake_log_exporter_entry_points(**filters):
+                if filters == {"group": "opentelemetry_logs_exporter", "name": logs_exporter}:
+                    return [SimpleNamespace(load=lambda: CustomHttpExporter)]
+                return sdk_entry_points(**filters)
+
+            _configuration.entry_points = _fake_log_exporter_entry_points
+
         SplunkDistro().configure()
         exporter_arguments = {"endpoint": f"{endpoint}/application", "headers": {"x-test-logs": "from-sdk"}}
         if preinstalled_provider == "true":
@@ -164,7 +218,7 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
             set_logger_provider(provider)
         SplunkConfigurator().configure(
             log_exporter_names=["otlp_proto_http"] if logs_exporter == "none" else None,
-            exporter_args_map={OTLPLogExporter: exporter_arguments},
+            exporter_args_map={exporter_type: exporter_arguments},
             logger_configurator=configure_logger,
         )
         get_logger("application").emit(LogRecord(body="application event"))
@@ -194,11 +248,73 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
         for resource_logs in request.resource_logs
         for scope_logs in resource_logs.scope_logs
     }
-    expected = {("/application", "from-sdk", "application")}
-    if profiles_enabled:
-        profile_path = "/application" if preinstalled_provider else "/profiling"
-        expected.add((profile_path, "from-sdk", "otel.profiling"))
+    expected = set()
+    if logs_exporter != "console":
+        expected.add(("/application", "from-sdk", "application"))
+        if profiles_enabled:
+            profile_path = (
+                "/application" if preinstalled_provider or logs_exporter == "custom_http_shared" else "/profiling"
+            )
+            expected.add((profile_path, "from-sdk", "otel.profiling"))
     assert scopes == expected
+    if "console" in logs_exporter:
+        assert "application event" in result.stdout
+        assert ("profiling.instrumentation.source" in result.stdout) == (logs_exporter == "console")
+
+
+def test_profile_payloads_pass_through_sdk_log_processors(logs_receiver):
+    endpoint, requests = logs_receiver
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+        NO_PROXY="127.0.0.1",
+        OTEL_SERVICE_NAME="profiling-redaction-test",
+        OTEL_TRACES_EXPORTER="none",
+        OTEL_METRICS_EXPORTER="none",
+        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL="http/protobuf",
+        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=f"{endpoint}/application",
+        OTEL_PYTHON_DISABLED_INSTRUMENTATIONS="system_metrics,logging",
+        SPLUNK_PROFILER_ENABLED="true",
+        SPLUNK_PROFILER_CALL_STACK_INTERVAL="10",
+        SPLUNK_PROFILER_LOGS_ENDPOINT=f"{endpoint}/profiling",
+    )
+    script = dedent("""\
+        from time import sleep
+        from opentelemetry.sdk._logs import LogRecordProcessor
+        from splunk_otel.configurator import SplunkConfigurator
+        from splunk_otel.distro import SplunkDistro
+
+        class ProfileRedactor(LogRecordProcessor):
+            def on_emit(self, record):
+                if record.instrumentation_scope.name == "otel.profiling":
+                    record.log_record.body = "[redacted]"
+
+            def force_flush(self, timeout_millis=30000):
+                return True
+
+            def shutdown(self):
+                pass
+
+        SplunkDistro().configure()
+        SplunkConfigurator().configure(log_record_processors=[ProfileRedactor()])
+        sleep(0.12)
+        """)
+    result = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=15, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+    profiles = [
+        (path, record)
+        for path, _, request in requests
+        for resource_logs in request.resource_logs
+        for scope_logs in resource_logs.scope_logs
+        if scope_logs.scope.name == "otel.profiling"
+        for record in scope_logs.log_records
+    ]
+    assert profiles, result.stderr
+    assert {path for path, _ in profiles} == {"/profiling"}
+    assert all(record.body.string_value == "[redacted]" for _, record in profiles), "Unredacted profile exported"
 
 
 @pytest.mark.parametrize(
@@ -208,9 +324,12 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
         pytest.param("session", "10", id="session-active-profiler"),
         pytest.param("transport", "0", id="custom-transport"),
         pytest.param("credential-provider", "0", id="credential-provider-session"),
+        pytest.param("credential-provider", "10", id="credential-provider-shared-session"),
+        pytest.param("credential-provider-fresh", "10", id="credential-provider-fresh-session"),
+        pytest.param("credential-provider-unavailable", "10", id="credential-provider-unavailable-session"),
     ],
 )
-def test_profiling_keeps_supplied_http_transport_with_application_exporter(logs_receiver, http_transport, interval):
+def test_profiling_respects_http_transport_ownership(logs_receiver, http_transport, interval):
     endpoint, requests = logs_receiver
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "SPLUNK_"))}
     env.update(
@@ -254,10 +373,21 @@ def test_profiling_keeps_supplied_http_transport_with_application_exporter(logs_
         endpoint, http_transport = sys.argv[1:]
         session = CloseSensitiveSession()
         arguments = {"endpoint": f"{endpoint}/application"}
-        if http_transport == "credential-provider":
+        if http_transport.startswith("credential-provider"):
+            sessions_created = 0
+
+            def _fake_credential_provider():
+                global sessions_created
+                sessions_created += 1
+                if http_transport.endswith("fresh"):
+                    return CloseSensitiveSession()
+                if http_transport.endswith("unavailable") and sessions_created > 1:
+                    raise RuntimeError("The credential provider cannot create another session")
+                return session
+
             def _fake_credential_entry_points(*, group, name):
                 assert group == "opentelemetry_otlp_credential_provider" and name == "test-session"
-                return [SimpleNamespace(load=lambda: lambda: session)]
+                return [SimpleNamespace(load=lambda: _fake_credential_provider)]
 
             os.environ["OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER"] = "test-session"
             _common.entry_points = _fake_credential_entry_points
@@ -289,7 +419,8 @@ def test_profiling_keeps_supplied_http_transport_with_application_exporter(logs_
     }
     expected = {("/application", "application")}
     if interval != "0":
-        expected.add(("/application", "otel.profiling"))
+        profile_path = "/profiling" if http_transport == "credential-provider-fresh" else "/application"
+        expected.add((profile_path, "otel.profiling"))
     assert scopes == expected, result.stderr
 
 

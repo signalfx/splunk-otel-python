@@ -37,10 +37,12 @@ profiler disabled.
 During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
 profile exporter when the SDK configures an OTLP logs exporter and enables the
 profiling logger. The profile exporter uses the SDK's OTLP settings with the
-profiling endpoint and owns its transport. If an OTLP/HTTP exporter uses a
-supplied session or transport, including a session from a credential provider,
-profiles use the application logs exporter. Manual `start_profiling()` uses the
-application's existing logger.
+profiling endpoint and owns its transport. An OTLP/HTTP credential provider can
+supply an independent session to each exporter. With a dedicated exporter,
+profile logs go only to the profiling endpoint. When a supplied HTTP session
+or transport must be shared, profiles use the application logs exporter. The
+SDK logger provider flushes both destinations. Manual `start_profiling()` uses
+the application's existing logger.
 
 ### YAML configuration
 

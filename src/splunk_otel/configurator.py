@@ -27,8 +27,9 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
 from splunk_otel.__about__ import __version__ as version
-from splunk_otel._environment_profiling import _SDKLogExporters, configure_environment_profiling
+from splunk_otel._environment_profiling import configure_environment_profiling
 from splunk_otel._logging import log_exception
+from splunk_otel._profiling_export import _SDKLogExporters
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import SPLUNK_PROFILER_LOGS_ENDPOINT, SPLUNK_TRACE_RESPONSE_HEADER_ENABLED, Env
 from splunk_otel.opamp import start_opamp
