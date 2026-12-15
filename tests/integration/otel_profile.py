@@ -1,7 +1,7 @@
 import logging
 import time
 
-from lib import project_path
+from lib import assert_profile_log_routing, project_path
 
 PROFILE_PORT = 14317
 APPLICATION_LOG = "application log"
@@ -48,31 +48,16 @@ class ProfileOtelTest:
         self.profile_sink.start()
 
     def on_stop(self, telemetry, stdout: str, stderr: str, returncode: int):
-        from oteltest.telemetry import extract_leaves, get_attribute, get_logs
+        from oteltest.telemetry import get_attribute, get_logs
 
         self.profile_sink.stop()
         try:
             assert returncode == 0, stderr
-            assert any(record.body.string_value == APPLICATION_LOG for record in get_logs(telemetry)), (
-                "The application endpoint received no application log"
-            )
-            application_scopes = extract_leaves(telemetry, "log_requests", "pbreq", "resource_logs", "scope_logs")
-            assert all(scope.scope.name != "otel.profiling" for scope in application_scopes), (
-                "The application endpoint received profile logs"
-            )
-
             profiles = self.profile_handler.telemetry
-            profile_scopes = extract_leaves(profiles, "log_requests", "pbreq", "resource_logs", "scope_logs")
-            assert {scope.scope.name for scope in profile_scopes} == {"otel.profiling"}
-            profile_logs = list(get_logs(profiles))
-            sources = {
-                get_attribute(record.attributes, "profiling.instrumentation.source").value.string_value
-                for record in profile_logs
-            }
-            assert sources == {"continuous", "snapshot"}
+            assert_profile_log_routing(telemetry, profiles, application_log=APPLICATION_LOG)
             assert all(
                 get_attribute(record.attributes, "profiling.data.format").value.string_value == "pprof-gzip-base64"
-                for record in profile_logs
+                for record in get_logs(profiles)
             )
         except AssertionError as error:
             # oteltest 0.49 logs AssertionError and exits with status zero.

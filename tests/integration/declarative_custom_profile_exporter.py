@@ -68,25 +68,12 @@ distribution:
         wait_for_server("localhost", 14318)
 
     def on_stop(self, telemetry, stdout, stderr, returncode):
-        from lib import assert_snapshot_profile
-        from oteltest.telemetry import extract_leaves, get_attribute, get_logs
+        from lib import assert_profile_log_routing, assert_snapshot_profile
 
         self.profile_sink.stop()
         assert returncode == 0, stderr
-        assert any(record.body.string_value == "application log" for record in get_logs(telemetry))
-        application_scope_logs = extract_leaves(telemetry, "log_requests", "pbreq", "resource_logs", "scope_logs")
-        assert all(scope.scope.name != "otel.profiling" for scope in application_scope_logs)
-
         profile_telemetry = self.profile_handler.telemetry
-        profile_scope_logs = extract_leaves(profile_telemetry, "log_requests", "pbreq", "resource_logs", "scope_logs")
-        assert profile_scope_logs
-        assert all(scope.scope.name == "otel.profiling" and scope.log_records for scope in profile_scope_logs)
-        sources = {
-            get_attribute(record.attributes, "profiling.instrumentation.source").value.string_value
-            for scope in profile_scope_logs
-            for record in scope.log_records
-        }
-        assert sources == {"continuous", "snapshot"}
+        assert_profile_log_routing(telemetry, profile_telemetry, application_log="application log")
         assert_snapshot_profile(profile_telemetry, sampling_interval=25)
         for request in profile_telemetry.log_requests:
             headers = {key.lower(): value for key, value in request.headers.items()}

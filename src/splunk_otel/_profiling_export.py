@@ -132,23 +132,23 @@ class _ProfilingExport:
     def create_profiling_provider(self, endpoint: str, resource: Resource) -> LoggerProvider | None:
         # A custom export processor can be the only place that redacts profiles.
         processor_factory = self.export_log_record_processor
+        processor_skip_reason = None
         if (
             processor_factory is not None
             and processor_factory is not BatchLogRecordProcessor
             and processor_factory is not SimpleLogRecordProcessor
         ):
-            _logger.warning(
-                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because the SDK uses a "
-                "custom export_log_record_processor. Use standalone redaction processors in log_record_processors."
-            )
-            return None
-        if any(
+            processor_skip_reason = "the SDK uses a custom export_log_record_processor"
+        elif any(
             isinstance(processor, (BatchLogRecordProcessor, SimpleLogRecordProcessor))
             for processor in self.log_record_processors
         ):
+            processor_skip_reason = "log_record_processors contains an exporting processor"
+        if processor_skip_reason is not None:
             _logger.warning(
-                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because log_record_processors "
-                "contains an exporting processor. Use standalone redaction processors in log_record_processors."
+                "Skipping automatic profiling through SPLUNK_PROFILER_LOGS_ENDPOINT because %s. "
+                "Use standalone redaction processors in log_record_processors.",
+                processor_skip_reason,
             )
             return None
         if self.protocol == "http/protobuf":
