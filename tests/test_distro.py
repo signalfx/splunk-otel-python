@@ -51,24 +51,15 @@ def test_access_token_whitespace():
     assert "OTEL_EXPORTER_OTLP_HEADERS" not in env_store
 
 
-def test_profiling_endpt():
+@pytest.mark.parametrize("enabled_setting", ["SPLUNK_PROFILER_ENABLED", "SPLUNK_SNAPSHOT_PROFILER_ENABLED"])
+def test_profiling_override_keeps_the_application_logs_endpoint(enabled_setting):
     env_store = {
-        "SPLUNK_PROFILER_ENABLED": "true",
-        "SPLUNK_PROFILER_LOGS_ENDPOINT": "my-logs-endpoint",
+        enabled_setting: "true",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "application-logs-endpoint",
+        "SPLUNK_PROFILER_LOGS_ENDPOINT": "profiling-logs-endpoint",
     }
     configure_environment(env_store)
-    assert "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in env_store
-
-
-def test_snapshot_profiling_endpt():
-    # SPLUNK_PROFILER_LOGS_ENDPOINT should also be forwarded when only snapshot
-    # profiling is enabled. Old code only checked SPLUNK_PROFILER_ENABLED.
-    env_store = {
-        "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
-        "SPLUNK_PROFILER_LOGS_ENDPOINT": "my-logs-endpoint",
-    }
-    configure_environment(env_store)
-    assert env_store.get("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") == "my-logs-endpoint"
+    assert env_store["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "application-logs-endpoint"
 
 
 def test_resource_attributes():
