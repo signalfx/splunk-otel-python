@@ -19,7 +19,8 @@ if __name__ == "__main__":
     assert requests.Session
 
     trace_loop(1)
-    time.sleep(float(os.getenv("SECUREAPP_EXTRA_RUNTIME_SECONDS", "4")))
+    # The background dependency scan can take several seconds on a slow runner.
+    time.sleep(float(os.getenv("SECUREAPP_EXTRA_RUNTIME_SECONDS", "15")))
 
 
 class SecureAppExtraOtelTest:
