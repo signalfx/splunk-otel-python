@@ -34,6 +34,30 @@ def wait_for_server(host, port, path="/", retries=20, delay=0.5, *, headers=None
     raise RuntimeError(msg)
 
 
+def assert_profile_log_routing(application_telemetry, profiling_telemetry, *, application_log):
+    from oteltest.telemetry import extract_leaves, get_attribute, get_logs
+
+    scope_path = ("log_requests", "pbreq", "resource_logs", "scope_logs")
+    assert any(record.body.string_value == application_log for record in get_logs(application_telemetry)), (
+        "The application endpoint received no application log"
+    )
+    application_scopes = extract_leaves(application_telemetry, *scope_path)
+    assert all(scope.scope.name != "otel.profiling" for scope in application_scopes), (
+        "The application endpoint received profile logs"
+    )
+
+    profile_scopes = extract_leaves(profiling_telemetry, *scope_path)
+    assert profile_scopes, "The profiling endpoint received no profile logs"
+    assert all(scope.scope.name == "otel.profiling" and scope.log_records for scope in profile_scopes), (
+        "Expected only otel.profiling scopes with log records at the profiling endpoint"
+    )
+    sources = {
+        get_attribute(record.attributes, "profiling.instrumentation.source").value.string_value
+        for record in get_logs(profiling_telemetry)
+    }
+    assert sources == {"continuous", "snapshot"}, f"Unexpected profiling sources {sources}"
+
+
 def assert_snapshot_profile(tel, *, sampling_interval=None, selected_span_contexts=None):
     """
     Decode and validate snapshot profiling telemetry received by oteltest.

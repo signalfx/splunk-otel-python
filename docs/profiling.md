@@ -28,11 +28,65 @@ opentelemetry-instrument python app.py
 |---------------------------------------|---------------------------------------------|--------------------------------------------------------------------------------------|
 | `SPLUNK_PROFILER_ENABLED`             | `false`                                     | Set to `true` to enable continuous profiling.                                        |
 | `SPLUNK_PROFILER_CALL_STACK_INTERVAL` | `1000`                                      | How often (in milliseconds) to collect a stack sample from all threads.              |
-| `SPLUNK_PROFILER_LOGS_ENDPOINT`       | _(uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`)_ | Override the endpoint where profiling data is sent. Applies to both profiling modes. |
+| `SPLUNK_PROFILER_LOGS_ENDPOINT`       | _(uses the application logs exporter)_     | Override the OTLP endpoint for profile logs in both profiling modes.                 |
 
 Use a positive sampling interval for both continuous and snapshot profiling.
 If the interval is zero or negative, the agent logs an error and leaves that
 profiler disabled.
+
+During automatic startup, `SPLUNK_PROFILER_LOGS_ENDPOINT` configures a dedicated
+logger provider for both profiling modes when the distro configures the SDK
+logger provider, the profiling logger is enabled, and a built-in OTLP logs
+exporter is selected. With only console or custom log exporters, profiles use
+the configured application logger. `OTEL_LOGS_EXPORTER=otlp_proto_http` sets
+HTTP for profiles, and `OTEL_LOGS_EXPORTER=otlp_proto_grpc` sets gRPC. With
+`otlp`, the profiler uses `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, then
+`OTEL_EXPORTER_OTLP_PROTOCOL`, then defaults to gRPC. The profiler uses standard
+OTLP settings, including
+headers and TLS options. The HTTP exporter owns a standard session. If an
+OTLP/HTTP credential provider is configured or the SDK options supply a custom
+session or transport, the distro logs a diagnostic and skips automatic profiling
+through the override. Application telemetry uses its configured exporters.
+
+Set the logs exporter and protocol environment variables before the SDK starts.
+Changing these variables in an SDK startup hook is unsupported with
+`SPLUNK_PROFILER_LOGS_ENDPOINT`. The distro selects the profiling exporter before
+the hook runs. If the hook switches application logs to console, the dedicated
+profiling exporter can still send profiles to its OTLP endpoint.
+
+For programmatic SDK configuration, `exporter_args_map` entries for the selected
+built-in OTLP log exporter class apply to profiling. Settings for custom exporter
+classes apply to application logs.
+
+The dedicated profiling exporter supports standalone redaction processors
+registered through `log_record_processors`. These processors edit records and
+leave export to the profiling provider.
+
+The distro logs a diagnostic and skips automatic profiling through the
+endpoint override when the SDK uses a custom `export_log_record_processor`
+factory or registers a `SimpleLogRecordProcessor`, `BatchLogRecordProcessor`,
+or a subclass of either directly in `log_record_processors`. Application logs
+use their configured processors.
+
+A multi-processor or custom wrapper that contains an exporting processor is
+unsupported with the endpoint override. If you register one through
+`log_record_processors`, profiles can reach the wrapped processor's
+destination, such as the application logs endpoint, as well as the dedicated
+profiling endpoint.
+
+The dedicated provider batches profiles with `BatchLogRecordProcessor`,
+including when application logs use `SimpleLogRecordProcessor`. For OTLP/HTTP,
+`max_request_size` limits the size of each serialized request. The exporter
+drops a batch that exceeds this limit. If a request with one profile fits,
+set `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE=1` to send one profile per request. This
+setting applies to all batch log processors in the process.
+
+Calling `force_flush()` on the application logger provider flushes application logs
+first and passes the remaining timeout to the profiling provider. The SDK batch
+processor can run past that timeout on a slow endpoint. When the application
+logger provider shuts down, the distro stops sampling, then drains application
+logs before it drains the profiling provider. Manual `start_profiling()` uses
+the application logger.
 
 ### YAML configuration
 
@@ -115,7 +169,7 @@ opentelemetry-instrument python app.py
 | `SPLUNK_SNAPSHOT_PROFILER_ENABLED`      | `false`                                     | Set to `true` to enable call graph profiling.                                                 |
 | `SPLUNK_SNAPSHOT_SELECTION_PROBABILITY` | `0.01`                                      | Fraction of traces to profile, as a float between `0.0` and `1.0`. `0.01` means 1% of traces. |
 | `SPLUNK_SNAPSHOT_SAMPLING_INTERVAL`     | `10`                                        | How often (in milliseconds) to collect a stack sample during an active profiled trace.        |
-| `SPLUNK_PROFILER_LOGS_ENDPOINT`         | _(uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`)_ | Override the endpoint where profiling data is sent. Applies to both profiling modes.          |
+| `SPLUNK_PROFILER_LOGS_ENDPOINT`         | _(uses the application logs exporter)_     | Override the OTLP endpoint for profile logs in both profiling modes.                         |
 
 ### YAML configuration
 

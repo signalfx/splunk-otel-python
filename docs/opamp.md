@@ -10,6 +10,9 @@ The first environment-based report shows which profilers started. For each
 profiler that started, it reports the applied sampling interval. If a
 profiler is disabled or fails to start, it reports the configured interval
 when valid and the default when the setting is missing or invalid.
+When a profiler starts with a dedicated exporter, the environment-based report
+includes `SPLUNK_PROFILER_LOGS_ENDPOINT` alongside the application logs endpoint
+in `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`.
 The YAML report lists active OTLP exporter endpoints, including the dedicated
 profiling exporter, and omits disabled profilers.
 

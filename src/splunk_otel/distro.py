@@ -19,7 +19,6 @@ from opentelemetry.instrumentation.distro import BaseDistro
 from opentelemetry.sdk.environment_variables import (
     OTEL_CONFIG_FILE,
     OTEL_EXPORTER_OTLP_HEADERS,
-    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
     OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
     OTEL_EXPORTER_OTLP_PROTOCOL,
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
@@ -28,15 +27,7 @@ from opentelemetry.sdk.environment_variables import (
 )
 
 from splunk_otel.__about__ import __version__ as version
-from splunk_otel.env import (
-    DEFAULTS,
-    SPLUNK_ACCESS_TOKEN,
-    SPLUNK_PROFILER_ENABLED,
-    SPLUNK_PROFILER_LOGS_ENDPOINT,
-    SPLUNK_REALM,
-    SPLUNK_SNAPSHOT_PROFILER_ENABLED,
-    Env,
-)
+from splunk_otel.env import DEFAULTS, SPLUNK_ACCESS_TOKEN, SPLUNK_REALM, Env
 
 _DISTRO_NAME = "splunk-opentelemetry"
 
@@ -57,7 +48,6 @@ class EnvironmentConfiguration:
     def configure(self) -> None:
         self._set_env_defaults()
         self._check_service_name()
-        self._set_profiling_env()
         self._set_resource_attributes()
         self._handle_realm()
         self._configure_token_headers()
@@ -70,14 +60,6 @@ class EnvironmentConfiguration:
         if not len(self.env.getval(OTEL_SERVICE_NAME)):
             _pylogger.warning(_NO_SERVICE_NAME_WARNING)
             self.env.setval(OTEL_SERVICE_NAME, _DEFAULT_SERVICE_NAME)
-
-    def _set_profiling_env(self) -> None:
-        profiler_enabled = self.env.is_true(SPLUNK_PROFILER_ENABLED, "false")
-        snapshot_profiler_enabled = self.env.is_true(SPLUNK_SNAPSHOT_PROFILER_ENABLED, "false")
-        if profiler_enabled or snapshot_profiler_enabled:
-            logs_endpt = self.env.getval(SPLUNK_PROFILER_LOGS_ENDPOINT)
-            if logs_endpt:
-                self.env.setval(OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, logs_endpt)
 
     def _set_resource_attributes(self) -> None:
         self.env.list_append(OTEL_RESOURCE_ATTRIBUTES, f"telemetry.distro.name={_DISTRO_NAME}")
