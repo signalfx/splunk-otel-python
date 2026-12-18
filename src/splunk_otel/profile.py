@@ -28,7 +28,7 @@ from opentelemetry.trace import (
 from opentelemetry.trace.propagation import _SPAN_KEY
 
 from splunk_otel import profile_pb2
-from splunk_otel._logging import log_exception
+from splunk_otel.error_logging import log_exception
 from splunk_otel.env import Env
 
 _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS = 1000
@@ -90,7 +90,7 @@ class ProfilingContext:
 
 def start_profiling(env: Env | None = None) -> ProfilingContext | None:
     """Start continuous profiling using environment settings; return None on failure."""
-    from splunk_otel._environment_profiling import start_continuous_profiling_from_env
+    from splunk_otel.environment_profiling import start_continuous_profiling_from_env
 
     started = start_continuous_profiling_from_env(env or Env())
     return started[0] if started is not None else None

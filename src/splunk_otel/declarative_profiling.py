@@ -22,7 +22,7 @@ from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
-from splunk_otel._logging import log_exception
+from splunk_otel.error_logging import log_exception
 from splunk_otel.callgraphs.span_processor import CallgraphsSpanProcessor, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS
 from splunk_otel.profile import (
     ProfilingStartupResult,
@@ -41,7 +41,7 @@ _logger = logging.getLogger(__name__)
 
 
 def _create_profiling_validator():
-    profiling_schema = json.loads(files("splunk_otel").joinpath("_profiling_schema.json").read_text(encoding="utf-8"))
+    profiling_schema = json.loads(files("splunk_otel").joinpath("profiling_schema.json").read_text(encoding="utf-8"))
     # JSON Schema accepts 1.0 as an integer, but protobuf sampling periods require
     # Python int values. The exact-type check rejects floats and bools for every
     # integer field in this validator, including HTTP exporter settings.

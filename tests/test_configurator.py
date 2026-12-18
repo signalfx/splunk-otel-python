@@ -109,7 +109,7 @@ def test_environment_opamp_startup(mode):
         from opentelemetry.sdk._configuration import _OTelSDKConfigurator
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
-        from splunk_otel import _environment_profiling, opamp
+        from splunk_otel import environment_profiling, opamp
         from splunk_otel.configurator import SplunkConfigurator
 
         mode = sys.argv[1]
@@ -129,7 +129,7 @@ def test_environment_opamp_startup(mode):
             raise RuntimeError("profiler failed to start")
 
         reports = []
-        _environment_profiling._start_continuous_profiling = fail_continuous_profiling
+        environment_profiling._start_continuous_profiling = fail_continuous_profiling
         opamp._build_client = lambda _endpoint, attributes: attributes
         opamp._start_agent = lambda _interval, report, attributes: reports.append((report, attributes))
 
@@ -262,7 +262,7 @@ def test_callgraphs_uses_the_registered_tracer_provider(tmp_path, existing_provi
 
         if existing_provider == "noop":
             with patch(
-                "splunk_otel._declarative_profiling.create_tracer_provider",
+                "splunk_otel.declarative_profiling.create_tracer_provider",
                 side_effect=AssertionError("Call graphs created a provider despite an incompatible global provider"),
             ):
                 try:
@@ -400,7 +400,7 @@ def test_configurator_starts_features_from_active_configuration(
         "splunk_otel.configurator.start_opamp", lambda resource, **_kwargs: environment_opamp_calls.append(resource)
     )
     monkeypatch.setattr(
-        "splunk_otel._declarative_opamp._start_opamp",
+        "splunk_otel.declarative_opamp._start_opamp",
         lambda _resource, *, endpoint, **_kwargs: declarative_opamp_endpoints.append(endpoint),
     )
     monkeypatch.setattr(
