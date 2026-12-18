@@ -7,6 +7,32 @@ Splunk OpenTelemetry Python distribution:
 pip install "splunk-opentelemetry[secureapp]"
 ```
 
+## Upgrade with SecureApp
+
+When Splunk OTel Python 2.15.0 and SecureApp 26.12.0 are available on PyPI,
+run these commands in the application's Python environment.
+
+```bash
+python -m pip install --upgrade 'splunk-opentelemetry[secureapp]==2.15.0'
+python -m pip check
+```
+
+- **Upgrading SecureApp alone on Splunk OTel Python 2.13.x or earlier** can
+  leave conflicting OpenTelemetry versions. For example, Splunk OTel Python
+  2.13.3 pins OpenTelemetry 1.45.1. SecureApp 26.12.0 requires OpenTelemetry
+  1.45.2 or later. Splunk OTel Python 2.14.0 pins OpenTelemetry 1.45.2, so
+  customers on that release can upgrade SecureApp independently.
+- **Upgrading Splunk OTel Python alone to 2.15.0** can leave SecureApp 26.11.0
+  installed. SecureApp 26.11.0 fails during auto-instrumentation with
+  OpenTelemetry 1.46.2. The `[secureapp]` extra upgrades SecureApp along with
+  the distribution.
+
+The combined upgrade passed `pip check` and exported a complete SecureApp
+dependency report when tested from Splunk OTel Python 2.13.3 with SecureApp
+26.10.0.
+
+## Kubernetes Operator Auto-instrumentation
+
 For Kubernetes operator auto-instrumentation, use the SecureApp Docker image
 variant:
 

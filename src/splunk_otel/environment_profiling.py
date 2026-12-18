@@ -37,7 +37,7 @@ from splunk_otel.propagator import (
 )
 
 if TYPE_CHECKING:
-    from opentelemetry._logs import Logger
+    from opentelemetry.logs import Logger
 
     from splunk_otel.profiling_export import _ProfilingExport
 

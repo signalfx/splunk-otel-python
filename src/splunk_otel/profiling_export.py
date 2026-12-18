@@ -10,8 +10,8 @@ from threading import Lock
 from typing import TYPE_CHECKING
 
 from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER
-from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, OTEL_EXPORTER_OTLP_PROTOCOL
 
 from splunk_otel.error_logging import log_exception
@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from opentelemetry.sdk._configuration import ExporterArgsMap
-    from opentelemetry.sdk._logs import ReadWriteLogRecord
-    from opentelemetry.sdk._logs.export import LogRecordExporter
+    from opentelemetry.sdk.logs import ReadWriteLogRecord
+    from opentelemetry.sdk.logs.export import LogRecordExporter
     from opentelemetry.sdk.resources import Resource
 
 
@@ -40,9 +40,9 @@ class _ProfileLogging:
             except Exception:  # noqa: BLE001
                 log_exception(_logger, "Failed to stop sampling before closing the profiling exporter")
 
-    def close_provider(self) -> None:
+    def close_provider(self, timeout_millis: float = 30_000) -> None:
         try:
-            self.provider.shutdown()
+            self.provider.shutdown(timeout_millis=timeout_millis)
         except Exception:  # noqa: BLE001
             log_exception(_logger, "Failed to close the profiling logger provider")
 
@@ -68,7 +68,7 @@ class _ProfileLoggingLifecycle:
         profile_logging = self._logging
         return profile_logging is None or profile_logging.provider.force_flush(timeout_millis)
 
-    def stop_sampling(self) -> None:
+    def stop_sampling(self, _timeout_millis: float) -> None:
         with self._lock:
             if self._closed:
                 return
@@ -76,17 +76,17 @@ class _ProfileLoggingLifecycle:
             if self._logging is not None:
                 self._logging.stop_sampling()
 
-    def close_provider(self) -> None:
+    def close_provider(self, timeout_millis: float) -> None:
         with self._lock:
             profile_logging = self._logging
             self._logging = None
         if profile_logging is not None:
-            profile_logging.close_provider()
+            profile_logging.close_provider(timeout_millis)
 
 
 class _ProfileLoggingHook(LogRecordProcessor):
     def __init__(
-        self, *, on_force_flush: Callable[[int], bool] | None = None, on_shutdown: Callable[[], None] | None = None
+        self, *, on_force_flush: Callable[[int], bool] | None = None, on_shutdown: Callable[[float], None] | None = None
     ) -> None:
         self._on_force_flush = on_force_flush
         self._on_shutdown = on_shutdown
@@ -100,9 +100,9 @@ class _ProfileLoggingHook(LogRecordProcessor):
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return self._on_force_flush is None or self._on_force_flush(timeout_millis)
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout_millis: float = 30_000) -> None:
         if self._on_shutdown is not None:
-            self._on_shutdown()
+            self._on_shutdown(timeout_millis)
 
 
 class _ProfileLogProcessing(LogRecordProcessor):
@@ -117,7 +117,7 @@ class _ProfileLogProcessing(LogRecordProcessor):
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return True
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout_millis: float = 30_000) -> None:
         pass
 
 
@@ -154,7 +154,7 @@ class _ProfilingExport:
         if self.protocol == "http/protobuf":
             exporter = _create_http_exporter(self.arguments, endpoint)
         elif self.protocol == "grpc":
-            from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter as GrpcLogExporter
+            from opentelemetry.exporter.otlp.proto.grpc.log_exporter import OTLPLogExporter as GrpcLogExporter
 
             exporter = GrpcLogExporter(**{**self.arguments.get(GrpcLogExporter, {}), "endpoint": endpoint})
         else:
@@ -185,7 +185,7 @@ def _profiling_protocol(log_exporter_names: Sequence[str]) -> str | None:
 
 
 def _create_http_exporter(arguments: ExporterArgsMap, endpoint: str) -> LogRecordExporter | None:
-    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+    from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
     from opentelemetry.sdk.environment_variables import (
         _OTEL_PYTHON_EXPORTER_OTLP_HTTP_CREDENTIAL_PROVIDER,
         _OTEL_PYTHON_EXPORTER_OTLP_HTTP_LOGS_CREDENTIAL_PROVIDER,

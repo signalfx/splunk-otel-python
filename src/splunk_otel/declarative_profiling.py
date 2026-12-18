@@ -10,15 +10,15 @@ from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator, ValidationError, validators
 from opentelemetry import trace
-from opentelemetry._logs import Logger, NoOpLogger
+from opentelemetry.logs import Logger, NoOpLogger
 from opentelemetry.configuration import ConfigurationError
 from opentelemetry.configuration._conversion import _dict_to_dataclass
 from opentelemetry.configuration._logger_provider import create_logger_provider
 from opentelemetry.configuration._tracer_provider import create_tracer_provider
 from opentelemetry.configuration.file._loader import _get_schema
 from opentelemetry.configuration.models import LoggerProvider as LoggerProviderConfig
-from opentelemetry.exporter.otlp.proto.http import _log_exporter as otlp_http_logs
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.exporter.otlp.proto.http import log_exporter as otlp_http_logs
+from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
