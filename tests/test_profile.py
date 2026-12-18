@@ -333,7 +333,7 @@ def test_exit_flushes_final_profile_after_sampling_stops(monkeypatch, profiling_
     if profiling_mode == "continuous":
         _start_continuous_profiling(resource=resource, interval_millis=60000, logger=FakeProfilingLogger())
     else:
-        from splunk_otel._declarative_profiling import _configure_declarative_profiling
+        from splunk_otel.declarative_profiling import _configure_declarative_profiling
 
         def _fake_get_tracer_provider():
             return tracer_provider if tracer_provider is not None else trace.ProxyTracerProvider()
@@ -344,11 +344,11 @@ def test_exit_flushes_final_profile_after_sampling_stops(monkeypatch, profiling_
 
         monkeypatch.setattr(trace, "get_tracer_provider", _fake_get_tracer_provider)
         monkeypatch.setattr(trace, "set_tracer_provider", _fake_set_tracer_provider)
-        monkeypatch.setattr("splunk_otel._declarative_profiling.create_logger_provider", lambda *_args: provider)
+        monkeypatch.setattr("splunk_otel.declarative_profiling.create_logger_provider", lambda *_args: provider)
         monkeypatch.setattr(
-            "splunk_otel._declarative_profiling._get_profiling_logger", lambda _provider: FakeProfilingLogger()
+            "splunk_otel.declarative_profiling._get_profiling_logger", lambda _provider: FakeProfilingLogger()
         )
-        monkeypatch.setattr("splunk_otel._declarative_profiling._set_global_snapshot_selector", lambda _selector: None)
+        monkeypatch.setattr("splunk_otel.declarative_profiling._set_global_snapshot_selector", lambda _selector: None)
         _configure_declarative_profiling({"splunk": {"profiling": {"callgraphs": {"sampling_interval": 1}}}}, resource)
         assert tracer_provider is not None
         active_spans.enter_context(
