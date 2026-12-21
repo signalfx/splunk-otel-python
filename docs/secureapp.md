@@ -17,8 +17,6 @@ python -m pip install --upgrade 'splunk-opentelemetry[secureapp]'
 python -m pip check
 ```
 
-The `[secureapp]` extra tells pip to install a compatible version of SecureApp.
-
 - On Splunk OTel Python 2.13.x or earlier, upgrading SecureApp alone can
   cause OpenTelemetry dependency conflicts. On 2.14.0, you can upgrade to
   SecureApp 26.12.0 separately.
