@@ -21,7 +21,8 @@ python -m pip check
   cause OpenTelemetry dependency conflicts. On 2.14.0, you can upgrade to
   SecureApp 26.12.0 separately.
 - If you upgrade Splunk OTel Python to 2.15.0 and keep SecureApp 26.11.0,
-  auto-instrumentation fails.
+  auto-instrumentation fails. When OpenTelemetry stabilized its Logs APIs,
+  it changed private SDK interfaces that this SecureApp version relies on.
 
 ## Kubernetes Operator Auto-instrumentation
 
