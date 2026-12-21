@@ -18,7 +18,7 @@ python -m pip install --upgrade 'splunk-opentelemetry[secureapp]==2.15.0'
 python -m pip check
 ```
 
-For the full procedure, see [Upgrade with SecureApp](docs/secureapp.md#upgrade-with-secureapp).
+For compatibility details, see [Upgrade with SecureApp](docs/secureapp.md#upgrade-with-secureapp).
 
 ### Changes
 
