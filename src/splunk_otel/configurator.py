@@ -28,9 +28,9 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
 
 from splunk_otel.__about__ import __version__ as version
-from splunk_otel._environment_profiling import configure_environment_profiling
-from splunk_otel._logging import log_exception
-from splunk_otel._profiling_export import _ProfileLoggingHook, _ProfilingExport, _profiling_protocol
+from splunk_otel.environment_profiling import configure_environment_profiling
+from splunk_otel.error_logging import log_exception
+from splunk_otel.profiling_export import _ProfileLoggingHook, _ProfilingExport, _profiling_protocol
 from splunk_otel.distro import _DEFAULT_SERVICE_NAME, _DISTRO_NAME
 from splunk_otel.env import (
     SPLUNK_PROFILER_ENABLED,
@@ -134,7 +134,7 @@ def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
     from opentelemetry.configuration import load_config_file
     from opentelemetry.configuration._propagator import configure_propagator
     from opentelemetry.configuration.instrumentation import configure_instrumentation
-    from splunk_otel._declarative_profiling import _configure_declarative_profiling
+    from splunk_otel.declarative_profiling import _configure_declarative_profiling
 
     if kwargs:
         _logger.warning(
@@ -155,7 +155,7 @@ def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
     profiling = _configure_declarative_profiling(config.distribution, resource)
     _configure_server_timing_and_logging(env, server_timing_enabled=_declarative_server_timing_enabled(config))
 
-    from splunk_otel._declarative_opamp import configure_declarative_opamp
+    from splunk_otel.declarative_opamp import configure_declarative_opamp
 
     configure_declarative_opamp(
         resource, config_file=config_file, config=config, providers=providers, profiling=profiling

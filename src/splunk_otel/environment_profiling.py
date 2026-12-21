@@ -11,8 +11,8 @@ from opentelemetry.instrumentation.version import __version__ as version
 from opentelemetry.sdk.environment_variables import OTEL_SERVICE_NAME
 from opentelemetry.sdk.resources import Resource
 
-from splunk_otel._logging import log_exception
-from splunk_otel._profiling_export import _ProfileLogging
+from splunk_otel.error_logging import log_exception
+from splunk_otel.profiling_export import _ProfileLogging
 from splunk_otel.callgraphs.span_processor import CallgraphsSpanProcessor, _DEFAULT_CALLGRAPHS_SAMPLING_INTERVAL_MILLIS
 from splunk_otel.env import (
     Env,
@@ -39,7 +39,7 @@ from splunk_otel.propagator import (
 if TYPE_CHECKING:
     from opentelemetry._logs import Logger
 
-    from splunk_otel._profiling_export import _ProfilingExport
+    from splunk_otel.profiling_export import _ProfilingExport
 
 
 _logger = logging.getLogger(__name__)

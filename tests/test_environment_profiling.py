@@ -16,12 +16,12 @@ from unittest.mock import patch
 
 from opentelemetry.trace import NoOpTracerProvider
 
-from splunk_otel._environment_profiling import configure_environment_profiling
+from splunk_otel.environment_profiling import configure_environment_profiling
 from splunk_otel.env import Env
 
 
 class TestEnvironmentSnapshotProfiling:
-    @patch("splunk_otel._environment_profiling.trace")
+    @patch("splunk_otel.environment_profiling.trace")
     def test_does_not_add_processor_when_disabled(self, mock_trace):
         env_store = {}
         env = Env(env_store)
@@ -31,10 +31,10 @@ class TestEnvironmentSnapshotProfiling:
         assert profiling.snapshot_interval_millis is None
         mock_trace.get_tracer_provider.return_value.add_span_processor.assert_not_called()
 
-    @patch("splunk_otel._environment_profiling._get_profiling_logger")
-    @patch("splunk_otel._environment_profiling._mk_resource")
-    @patch("splunk_otel._environment_profiling.trace")
-    @patch("splunk_otel._environment_profiling.CallgraphsSpanProcessor")
+    @patch("splunk_otel.environment_profiling._get_profiling_logger")
+    @patch("splunk_otel.environment_profiling._mk_resource")
+    @patch("splunk_otel.environment_profiling.trace")
+    @patch("splunk_otel.environment_profiling.CallgraphsSpanProcessor")
     def test_adds_processor_when_enabled(self, mock_processor, mock_trace, mk_resource, get_profiling_logger):
         env_store = {
             "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
@@ -52,10 +52,10 @@ class TestEnvironmentSnapshotProfiling:
             mock_processor.return_value
         )
 
-    @patch("splunk_otel._environment_profiling._get_profiling_logger")
-    @patch("splunk_otel._environment_profiling._mk_resource")
-    @patch("splunk_otel._environment_profiling.trace")
-    @patch("splunk_otel._environment_profiling.CallgraphsSpanProcessor")
+    @patch("splunk_otel.environment_profiling._get_profiling_logger")
+    @patch("splunk_otel.environment_profiling._mk_resource")
+    @patch("splunk_otel.environment_profiling.trace")
+    @patch("splunk_otel.environment_profiling.CallgraphsSpanProcessor")
     def test_uses_custom_sampling_interval(self, mock_processor, mock_trace, mk_resource, get_profiling_logger):
         env_store = {
             "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
@@ -73,7 +73,7 @@ class TestEnvironmentSnapshotProfiling:
         )
 
     def test_reports_no_interval_when_processor_attachment_fails(self, monkeypatch):
-        monkeypatch.setattr("splunk_otel._environment_profiling.trace.get_tracer_provider", NoOpTracerProvider)
+        monkeypatch.setattr("splunk_otel.environment_profiling.trace.get_tracer_provider", NoOpTracerProvider)
 
         profiling = configure_environment_profiling(Env({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true"}))
 

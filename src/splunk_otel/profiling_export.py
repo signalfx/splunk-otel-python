@@ -14,7 +14,7 @@ from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, SimpleLogRecordProcessor
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_LOGS_PROTOCOL, OTEL_EXPORTER_OTLP_PROTOCOL
 
-from splunk_otel._logging import log_exception
+from splunk_otel.error_logging import log_exception
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
