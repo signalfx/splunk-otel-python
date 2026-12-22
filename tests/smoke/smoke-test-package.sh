@@ -1,47 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Smoke test for the splunk-opentelemetry Python package.
-# Installs the package (local checkout or PyPI) and sends spans to Splunk O11y to
-# verify end-to-end instrumentation works. Run this before a release (local) or
-# after a release (--pypi) to validate the published package.
-#
-# Usage:
-#   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh          # local checkout
-#   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh --pypi   # PyPI package
+usage() {
+    echo "Usage: SPLUNK_ACCESS_TOKEN=<token> $0 [--pypi VERSION]"
+    echo "Omit --pypi to test the local checkout."
+}
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REQUIREMENT="$SCRIPT_DIR/../.."
+PYPI_VERSION=""
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    usage
+    exit 0
+fi
+if [[ $# -ne 0 ]]; then
+    version_pattern='^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)(0|[1-9][0-9]*))?$'
+    if [[ $# -ne 2 || $1 != --pypi || ! ${2:-} =~ $version_pattern ]]; then
+        usage >&2
+        exit 2
+    fi
+    PYPI_VERSION="$2"
+    REQUIREMENT="splunk-opentelemetry==$PYPI_VERSION"
+fi
 
 : "${SPLUNK_ACCESS_TOKEN:?must be set}"
 
-USE_PYPI=false
-for arg in "$@"; do
-    [ "$arg" = "--pypi" ] && USE_PYPI=true
-done
-
-SMOKE_VENV=/tmp/smoke-venv
-
-if [ "$USE_PYPI" = "true" ]; then
-    echo "==> Installing from PyPI..."
-else
-    echo "==> Installing from local checkout..."
-fi
-
-rm -rf "$SMOKE_VENV"
+SMOKE_VENV=$(mktemp -d)
+trap 'rm -rf -- "$SMOKE_VENV"' EXIT
 python -m venv "$SMOKE_VENV"
-if [ "$USE_PYPI" = "true" ]; then
-    "$SMOKE_VENV/bin/pip" install --quiet splunk-opentelemetry
-else
-    "$SMOKE_VENV/bin/pip" install --quiet .
-fi
+"$SMOKE_VENV/bin/python" -m pip install --quiet "$REQUIREMENT"
+"$SMOKE_VENV/bin/python" -m pip check
 
-if [ "$USE_PYPI" = "true" ]; then
-    echo "splunk-opentelemetry $("$SMOKE_VENV/bin/pip" show splunk-opentelemetry | grep ^Version | cut -d' ' -f2)"
-fi
-
-export SPLUNK_ACCESS_TOKEN
 export SPLUNK_REALM="${SPLUNK_REALM:-us1}"
 export OTEL_SERVICE_NAME="sop-smoke-package-$(date +%Y%m%d%H%M%S)"
+export OTEL_METRICS_EXPORTER=none
+export OTEL_LOGS_EXPORTER=none
 
 "$SMOKE_VENV/bin/opentelemetry-instrument" \
-  "$SMOKE_VENV/bin/python" tests/integration/trace_loop.py
+    "$SMOKE_VENV/bin/python" "$SCRIPT_DIR/export_traces.py" \
+    --expected-version "$PYPI_VERSION" --trace-loop "$SCRIPT_DIR/../integration/trace_loop.py"
 
-echo "Done. Check APM on ${SPLUNK_REALM} for service '${OTEL_SERVICE_NAME}'."
+echo "Smoke test service: $OTEL_SERVICE_NAME"

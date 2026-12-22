@@ -93,6 +93,7 @@ Use this process for stable releases such as `v3.4.5`:
 8) Smoke test the local changes before releasing:
     ```
     SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh
+    oteltest tests/integration/otel_profile.py
     ```
 9) Push the changes to the Github Splunk OTel Python repo
 10) Open a PR and merge after approval
@@ -104,13 +105,17 @@ Use this process for stable releases such as `v3.4.5`:
     - wait for the build and checksum signing jobs to complete successfully
     - run the manual deploy job to publish the package to PyPI
     - confirm the Docker image publish job completes successfully
-14) Smoke test the published PyPI package and Docker images:
+14) Export `SPLUNK_ACCESS_TOKEN` and smoke test the published package version and
+    image tag. The image script resolves the tag to a digest before pulling.
+    Both scripts check the installed version and require a successful trace export.
     ```
-    SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh --pypi
-    SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-docker-image.sh --platform linux/amd64
-    SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-docker-image.sh --platform linux/arm64
-    SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-docker-image.sh --secureapp --platform linux/amd64
-    SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-docker-image.sh --secureapp --platform linux/arm64
+    release_version=3.4.5
+    release_tag="v$release_version"
+    ./tests/smoke/smoke-test-package.sh --pypi "$release_version"
+    ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --platform linux/amd64
+    ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --platform linux/arm64
+    ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/amd64
+    ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/arm64
     ```
 15) Navigate to Pipelines in the GitLab repo, click the download button for the signing job that just ran,
     and select the 'checksum-signing-job' artifact
@@ -158,5 +163,6 @@ Use this process when publishing prerelease Docker images such as
 6) Create a protected GitLab tag using the matching prerelease tag format
     - allowed formats are `vX.Y.Z-alpha.N`, `vX.Y.Z-beta.N`, and `vX.Y.Z-rc.N`
 7) Confirm the Docker image publish job completes successfully
-8) Smoke test the published Docker images by overriding the image tag as needed
-   for the prerelease image under test
+8) Smoke test the published prerelease using its PyPI version and matching Docker
+   tag. For example, pass `--pypi 3.4.5rc1` to `smoke-test-package.sh` and
+   `--tag v3.4.5-rc.1` to `smoke-test-docker-image.sh`.
