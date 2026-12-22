@@ -117,6 +117,8 @@ Use this process for stable releases such as `v3.4.5`:
     ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/amd64
     ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/arm64
     ```
+    After each test, find the printed service in the specified APM realm and
+    confirm its traces are visible.
 15) Navigate to Pipelines in the GitLab repo, click the download button for the signing job that just ran,
     and select the 'checksum-signing-job' artifact
     - this will download a tarball containing the package files, `checksums.txt`, and `checksums.txt.asc`

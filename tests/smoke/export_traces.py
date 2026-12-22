@@ -2,6 +2,8 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from http import HTTPStatus
 import importlib
 from importlib.metadata import version
 from pathlib import Path
@@ -14,11 +16,38 @@ from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter as GrpcSpanExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter as HttpSpanExporter
 from opentelemetry.sdk.trace.export import SpanExportResult
+from requests import Session
 
 
 @contextmanager
 def require_successful_trace_export():
     results = []
+    http_statuses = []
+    active_responses: ContextVar[list[int] | None] = ContextVar("active_responses", default=None)
+    send_request = Session.send
+    export_http = HttpSpanExporter.export
+
+    def observe_http_response(session, request, **kwargs):
+        responses = active_responses.get()
+        if responses is None:
+            return send_request(session, request, **kwargs)
+
+        kwargs["allow_redirects"] = False
+        response = send_request(session, request, **kwargs)
+        responses.append(response.status_code)
+        return response
+
+    def export_http_spans(exporter, spans):
+        responses = []
+        context_token = active_responses.set(responses)
+        try:
+            result = export_http(exporter, spans)
+        finally:
+            active_responses.reset(context_token)
+        if spans:
+            # The exporter can retry a request before receiving its final response.
+            http_statuses.append(responses[-1] if responses else None)
+        return result
 
     def record_result(export):
         def export_spans(exporter, spans):
@@ -31,14 +60,18 @@ def require_successful_trace_export():
 
     # A successful force_flush means the queue drained, even if export failed.
     with (
+        patch.object(Session, "send", observe_http_response),
         patch.object(GrpcSpanExporter, "export", record_result(GrpcSpanExporter.export)),
-        patch.object(HttpSpanExporter, "export", record_result(HttpSpanExporter.export)),
+        patch.object(HttpSpanExporter, "export", record_result(export_http_spans)),
     ):
         yield
         if not trace.get_tracer_provider().force_flush():
             msg = "Timed out while flushing smoke test spans"
             raise RuntimeError(msg)
 
+    if any(status != HTTPStatus.OK for status in http_statuses):
+        msg = f"OTLP HTTP trace export requires a 200 response. Final response codes were {http_statuses}."
+        raise RuntimeError(msg)
     if not results or any(result != SpanExportResult.SUCCESS for result in results):
         msg = f"OTLP trace export failed or produced no spans: {results}"
         raise RuntimeError(msg)

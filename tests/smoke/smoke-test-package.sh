@@ -8,8 +8,9 @@ set -euo pipefail
 # The test passes when the OTLP exporter reports a successful trace export.
 
 usage() {
-    echo "Usage: SPLUNK_ACCESS_TOKEN=<token> $0 [--pypi VERSION]"
+    echo "Usage: $0 [--pypi VERSION]"
     echo "Omit --pypi to test the local checkout."
+    echo "Set SPLUNK_ACCESS_TOKEN for the default Splunk ingest endpoint."
 }
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -30,7 +31,22 @@ if [[ $# -ne 0 ]]; then
     REQUIREMENT="splunk-opentelemetry==$PYPI_VERSION"
 fi
 
-: "${SPLUNK_ACCESS_TOKEN:?must be set}"
+USE_SPLUNK_INGEST=false
+if [[ -z "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" &&
+      -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" &&
+      -z "${OTEL_CONFIG_FILE:-}" ]]; then
+    export SPLUNK_REALM="${SPLUNK_REALM:-us1}"
+    if [[ ! "$SPLUNK_REALM" =~ ^[[:space:]]*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[[:space:]]*$ ]]; then
+        echo "Set SPLUNK_REALM to a valid realm for the default Splunk ingest endpoint." >&2
+        exit 2
+    fi
+    : "${SPLUNK_ACCESS_TOKEN:?required for the default Splunk ingest endpoint}"
+    unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+    USE_SPLUNK_INGEST=true
+else
+    unset SPLUNK_ACCESS_TOKEN SPLUNK_REALM
+    export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}"
+fi
 
 SMOKE_VENV=$(mktemp -d)
 trap 'rm -rf -- "$SMOKE_VENV"' EXIT
@@ -38,7 +54,6 @@ python -m venv "$SMOKE_VENV"
 "$SMOKE_VENV/bin/python" -m pip install --quiet "$REQUIREMENT"
 "$SMOKE_VENV/bin/python" -m pip check
 
-export SPLUNK_REALM="${SPLUNK_REALM:-us1}"
 export OTEL_SERVICE_NAME="sop-smoke-package-$(date +%Y%m%d%H%M%S)"
 export OTEL_METRICS_EXPORTER=none
 export OTEL_LOGS_EXPORTER=none
@@ -47,4 +62,8 @@ export OTEL_LOGS_EXPORTER=none
     "$SMOKE_VENV/bin/python" "$SCRIPT_DIR/export_traces.py" \
     --expected-version "$PYPI_VERSION" --trace-loop "$SCRIPT_DIR/../integration/trace_loop.py"
 
-echo "Smoke test service: $OTEL_SERVICE_NAME"
+if [[ "$USE_SPLUNK_INGEST" == true ]]; then
+    echo "To confirm the traces are visible, check APM in $SPLUNK_REALM for service '$OTEL_SERVICE_NAME'."
+else
+    echo "Smoke test service: $OTEL_SERVICE_NAME"
+fi

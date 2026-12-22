@@ -10,8 +10,9 @@ set -euo pipefail
 # With --secureapp, also check that the copied SecureApp package imports.
 
 usage() {
-    echo "Usage: SPLUNK_ACCESS_TOKEN=<token> $0 (--tag vX.Y.Z | --image IMAGE)"
+    echo "Usage: $0 (--tag vX.Y.Z | --image IMAGE)"
     echo "       [--secureapp] [--platform linux/amd64|linux/arm64] [--python-version 3.11]"
+    echo "Set SPLUNK_ACCESS_TOKEN for the default Splunk ingest endpoint."
 }
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -59,7 +60,19 @@ elif [[ -z "$IMAGE" || "$IMAGE" == -* ]]; then
     exit 2
 fi
 
-: "${SPLUNK_ACCESS_TOKEN:?must be set}"
+REALM="${SPLUNK_REALM:-us1}"
+TRACE_ENV=(-e "SPLUNK_REALM=$REALM")
+if [[ -n "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" ]]; then
+    unset SPLUNK_ACCESS_TOKEN
+    TRACE_ENV+=(-e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)
+else
+    if [[ ! "$REALM" =~ ^[[:space:]]*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[[:space:]]*$ ]]; then
+        echo "Set SPLUNK_REALM to a valid realm for the default Splunk ingest endpoint." >&2
+        exit 2
+    fi
+    : "${SPLUNK_ACCESS_TOKEN:?required for the default Splunk ingest endpoint}"
+    TRACE_ENV+=(-e SPLUNK_ACCESS_TOKEN)
+fi
 
 if [[ -n "$RELEASE_TAG" ]]; then
     DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE_TAG")
@@ -71,7 +84,6 @@ if [[ -n "$RELEASE_TAG" ]]; then
     IMAGE="$REPOSITORY@$DIGEST"
 fi
 
-REALM="${SPLUNK_REALM:-us1}"
 SERVICE_NAME="sop-smoke-docker-image-$(date +%Y%m%d%H%M%S)"
 
 echo "==> Pulling $IMAGE for $PLATFORM"
@@ -97,12 +109,14 @@ docker run --rm -i --platform "$PLATFORM" \
     -v "${VOLUME}:/autoinstrumentation:ro" \
     -e PYTHONPATH=/autoinstrumentation/opentelemetry/instrumentation/auto_instrumentation:/autoinstrumentation \
     -e OTEL_SERVICE_NAME="$SERVICE_NAME" \
-    -e SPLUNK_ACCESS_TOKEN \
-    -e SPLUNK_REALM="$REALM" \
-    -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT \
+    "${TRACE_ENV[@]}" \
     -e OTEL_METRICS_EXPORTER=none \
     -e OTEL_LOGS_EXPORTER=none \
     "python:$PYTHON_VERSION-slim-bookworm" \
     python - "$@" < "$SCRIPT_DIR/export_traces.py"
 
-echo "Smoke test service: $SERVICE_NAME"
+if [[ -z "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" ]]; then
+    echo "To confirm the traces are visible, check APM in $REALM for service '$SERVICE_NAME'."
+else
+    echo "Smoke test service: $SERVICE_NAME"
+fi
