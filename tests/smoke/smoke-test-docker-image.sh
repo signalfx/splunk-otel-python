@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# With --tag, pull the published operator image by digest. Copy its payload
+# into a shared volume and mount it in a stock Python container, as the
+# Kubernetes OpenTelemetry Operator does. Run SQLite queries to generate spans.
+# By default, send the spans to Splunk Observability Cloud in SPLUNK_REALM (us1).
+# Set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to use a different receiver.
+# The test passes when the OTLP exporter reports a successful trace export.
+# With --secureapp, also check that the copied SecureApp package imports.
+
 usage() {
     echo "Usage: SPLUNK_ACCESS_TOKEN=<token> $0 (--tag vX.Y.Z | --image IMAGE)"
     echo "       [--secureapp] [--platform linux/amd64|linux/arm64] [--python-version 3.11]"

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Install the local checkout or a pinned PyPI version in a temporary environment.
+# Run trace_loop.py under auto-instrumentation and send its synthetic spans to
+# Splunk Observability Cloud by default. SPLUNK_REALM defaults to us1.
+# Set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to use a different receiver.
+# The test passes when the OTLP exporter reports a successful trace export.
+
 usage() {
     echo "Usage: SPLUNK_ACCESS_TOKEN=<token> $0 [--pypi VERSION]"
     echo "Omit --pypi to test the local checkout."
