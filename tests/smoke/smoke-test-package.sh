@@ -10,25 +10,25 @@ set -euo pipefail
 #   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh          # local checkout
 #   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh --pypi 3.4.5
 
-REQUIREMENT=.
+INSTALL_TARGET=.
 if [[ $# -ne 0 ]]; then
     version_pattern='^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)(0|[1-9][0-9]*))?$'
     if [[ $# -ne 2 || $1 != --pypi || ! ${2:-} =~ $version_pattern ]]; then
         echo "Usage: $0 [--pypi VERSION]" >&2
         exit 2
     fi
-    REQUIREMENT="splunk-opentelemetry==$2"
+    INSTALL_TARGET="splunk-opentelemetry==$2"
 fi
 
 : "${SPLUNK_ACCESS_TOKEN:?must be set}"
 SMOKE_VENV=/tmp/smoke-venv
 
-echo "==> Installing $REQUIREMENT"
+echo "==> Installing $INSTALL_TARGET"
 rm -rf "$SMOKE_VENV"
 python -m venv "$SMOKE_VENV"
-"$SMOKE_VENV/bin/pip" install --quiet "$REQUIREMENT"
+"$SMOKE_VENV/bin/pip" install --quiet "$INSTALL_TARGET"
 
-if [[ "$REQUIREMENT" != . ]]; then
+if [[ "$INSTALL_TARGET" != . ]]; then
     echo "splunk-opentelemetry $("$SMOKE_VENV/bin/pip" show splunk-opentelemetry | grep ^Version | cut -d' ' -f2)"
 fi
 
