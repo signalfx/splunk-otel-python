@@ -95,6 +95,7 @@ Use this process for stable releases such as `v3.4.5`:
     SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh
     oteltest tests/integration/otel_profile.py
     ```
+    Confirm that traces for the printed service appear in APM.
 9) Push the changes to the Github Splunk OTel Python repo
 10) Open a PR and merge after approval
 11) Navigate to the GitLab mirror and verify that the mirror has pulled the version you just merged by checking the
@@ -107,7 +108,7 @@ Use this process for stable releases such as `v3.4.5`:
     - confirm the Docker image publish job completes successfully
 14) Export `SPLUNK_ACCESS_TOKEN` and smoke test the published package version and
     image tag. The image script resolves the tag to a digest before pulling.
-    Both scripts check the installed version and that the receiver accepts all spans.
+    Both scripts check the installed version.
     ```
     release_version=3.4.5
     release_tag="v$release_version"
@@ -117,8 +118,8 @@ Use this process for stable releases such as `v3.4.5`:
     ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/amd64
     ./tests/smoke/smoke-test-docker-image.sh --tag "$release_tag" --secureapp --platform linux/arm64
     ```
-    After each test, find the printed service in the specified APM realm and
-    confirm its traces are visible.
+    Each smoke test passes once traces for the printed service appear in the
+    specified APM realm.
 15) Navigate to Pipelines in the GitLab repo, click the download button for the signing job that just ran,
     and select the 'checksum-signing-job' artifact
     - this will download a tarball containing the package files, `checksums.txt`, and `checksums.txt.asc`
@@ -168,3 +169,4 @@ Use this process when publishing prerelease Docker images such as
 8) Smoke test the published prerelease using its PyPI version and matching Docker
    tag. For example, pass `--pypi 3.4.5rc1` to `smoke-test-package.sh` and
    `--tag v3.4.5-rc.1` to `smoke-test-docker-image.sh`.
+   Confirm that traces for each printed service appear in APM.

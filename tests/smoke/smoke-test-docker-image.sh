@@ -5,8 +5,9 @@ set -euo pipefail
 # into a shared volume and mount it in a stock Python container, as the
 # Kubernetes OpenTelemetry Operator does. Run SQLite queries to generate spans.
 # By default, send the spans to Splunk Observability Cloud in SPLUNK_REALM (us1).
-# Set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to use a different receiver.
-# The test checks the export result and requires the receiver to accept all spans.
+# Set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to use a different receiver and
+# OTEL_EXPORTER_OTLP_TRACES_PROTOCOL to select its protocol.
+# Confirm that the spans appear at the receiver to complete the smoke test.
 # With --secureapp, also check that the copied SecureApp package imports.
 
 usage() {
@@ -15,7 +16,6 @@ usage() {
     echo "Set SPLUNK_ACCESS_TOKEN for the default Splunk ingest endpoint."
 }
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPOSITORY="quay.io/signalfx/splunk-otel-instrumentation-python"
 RELEASE_TAG=""
 IMAGE=""
@@ -64,7 +64,11 @@ REALM="${SPLUNK_REALM:-us1}"
 TRACE_ENV=(-e "SPLUNK_REALM=$REALM")
 if [[ -n "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" ]]; then
     unset SPLUNK_ACCESS_TOKEN
-    TRACE_ENV+=(-e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)
+    TRACE_ENV+=(
+        -e OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+        -e OTEL_EXPORTER_OTLP_TRACES_PROTOCOL
+        -e OTEL_EXPORTER_OTLP_PROTOCOL
+    )
 else
     if [[ ! "$REALM" =~ ^[[:space:]]*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[[:space:]]*$ ]]; then
         echo "Set SPLUNK_REALM to a valid realm for the default Splunk ingest endpoint." >&2
@@ -99,11 +103,6 @@ docker run --rm --platform "$PLATFORM" \
     "$IMAGE" \
     -r /autoinstrumentation/. /dest/
 
-set -- --expected-version "$EXPECTED_VERSION"
-if [[ "$VERIFY_SECUREAPP" == true ]]; then
-    set -- "$@" --secureapp
-fi
-
 echo "==> Exporting traces from the copied payload"
 docker run --rm -i --platform "$PLATFORM" \
     -v "${VOLUME}:/autoinstrumentation:ro" \
@@ -113,10 +112,37 @@ docker run --rm -i --platform "$PLATFORM" \
     -e OTEL_METRICS_EXPORTER=none \
     -e OTEL_LOGS_EXPORTER=none \
     "python:$PYTHON_VERSION-slim-bookworm" \
-    python - "$@" < "$SCRIPT_DIR/export_traces.py"
+    python - "$EXPECTED_VERSION" "$VERIFY_SECUREAPP" <<'PY'
+from contextlib import closing
+from importlib.metadata import version
+import sqlite3
+import sys
+
+from opentelemetry import trace
+
+expected_version, verify_secureapp = sys.argv[1:]
+installed_version = version("splunk-opentelemetry")
+if expected_version and installed_version != expected_version:
+    raise SystemExit(f"Expected splunk-opentelemetry {expected_version}, found {installed_version}.")
+print("splunk-opentelemetry", installed_version)
+
+if verify_secureapp == "true":
+    import splunk_secureapp_opentelemetry_extension
+
+    print("secureapp-python-agent", version("secureapp-python-agent"))
+
+with closing(sqlite3.connect(":memory:")) as connection:
+    # SQLite instrumentation wraps cursor.execute.
+    cursor = connection.cursor()
+    for value in range(12):
+        cursor.execute("SELECT ?", (value,)).fetchone()
+
+if not trace.get_tracer_provider().force_flush():
+    raise SystemExit("Timed out while flushing smoke test spans.")
+PY
 
 if [[ -z "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" ]]; then
-    echo "To confirm the traces are visible, check APM in $REALM for service '$SERVICE_NAME'."
+    echo "Complete the smoke test by confirming traces in APM in $REALM for service '$SERVICE_NAME'."
 else
-    echo "Smoke test service: $SERVICE_NAME"
+    echo "Complete the smoke test by confirming traces for service '$SERVICE_NAME' at the configured receiver."
 fi

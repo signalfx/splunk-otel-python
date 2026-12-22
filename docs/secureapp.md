@@ -125,7 +125,8 @@ tests/smoke/smoke-test-docker-image.sh --tag vX.Y.Z --secureapp
 ```
 
 The test verifies that the SecureApp image can populate `/autoinstrumentation`,
-import `secureapp-python-agent`, and export traces to Splunk Observability Cloud.
+import `secureapp-python-agent`, and generate spans. Confirm that traces for the
+printed service appear in APM to complete the smoke test.
 
 That smoke test does not validate SecureApp library ingestion. Library ingestion
 requires the collector route to `/v3/event` with
