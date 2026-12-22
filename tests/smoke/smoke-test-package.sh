@@ -10,7 +10,7 @@ set -euo pipefail
 usage() {
     echo "Usage: $0 [--pypi VERSION]"
     echo "Omit --pypi to test the local checkout."
-    echo "Set SPLUNK_ACCESS_TOKEN for the default Splunk ingest endpoint."
+    echo "Set SPLUNK_ACCESS_TOKEN for Splunk ingest."
 }
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -32,21 +32,30 @@ if [[ $# -ne 0 ]]; then
 fi
 
 export SPLUNK_REALM="${SPLUNK_REALM:-us1}"
+TRACES_ENDPOINT="${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}"
+SPLUNK_TRACES_ENDPOINT=""
+if [[ "$SPLUNK_REALM" =~ ^[[:space:]]*([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)[[:space:]]*$ ]]; then
+    SPLUNK_TRACES_ENDPOINT="https://ingest.${BASH_REMATCH[1]}.observability.splunkcloud.com/v2/trace/otlp"
+fi
+
 USE_SPLUNK_INGEST=false
 if [[ -n "${OTEL_CONFIG_FILE:-}" ]]; then
     # The YAML file controls routing and can reference this token in its headers.
     export SPLUNK_ACCESS_TOKEN
-elif [[ -n "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" || -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]]; then
-    unset SPLUNK_ACCESS_TOKEN SPLUNK_REALM
-    export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}"
-else
-    if [[ ! "$SPLUNK_REALM" =~ ^[[:space:]]*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[[:space:]]*$ ]]; then
-        echo "Set SPLUNK_REALM to a valid realm for the default Splunk ingest endpoint." >&2
+elif [[ -z "$TRACES_ENDPOINT" && -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]] ||
+     [[ -n "$TRACES_ENDPOINT" && "$TRACES_ENDPOINT" == "$SPLUNK_TRACES_ENDPOINT" ]]; then
+    if [[ -z "$SPLUNK_TRACES_ENDPOINT" ]]; then
+        echo "Set SPLUNK_REALM to a valid realm for Splunk ingest." >&2
         exit 2
     fi
-    : "${SPLUNK_ACCESS_TOKEN:?required for the default Splunk ingest endpoint}"
-    unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_ENDPOINT
+    : "${SPLUNK_ACCESS_TOKEN:?required for Splunk ingest}"
+    if [[ -z "$TRACES_ENDPOINT" ]]; then
+        unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_ENDPOINT
+    fi
     USE_SPLUNK_INGEST=true
+else
+    unset SPLUNK_ACCESS_TOKEN SPLUNK_REALM
+    export OTEL_EXPORTER_OTLP_PROTOCOL="${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}"
 fi
 
 SMOKE_VENV=$(mktemp -d)

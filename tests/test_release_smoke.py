@@ -6,20 +6,30 @@ import pytest
 
 
 SMOKE_DIR = Path(__file__).parent / "smoke"
+SPLUNK_TRACES_ENDPOINT = "https://ingest.us1.observability.splunkcloud.com/v2/trace/otlp"
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="The release smoke scripts require Bash")
 
 
 @pytest.mark.parametrize(
-    ("config_file", "endpoint", "token_expected"),
+    ("overrides", "receiver"),
     [
-        ("", "", True),
-        ("", "http://127.0.0.1:4318/v1/traces", False),
-        ("explicit.yaml", "", True),
-        ("explicit.yaml", "http://127.0.0.1:4318/v1/traces", True),
+        ({}, "apm"),
+        ({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": SPLUNK_TRACES_ENDPOINT}, "apm"),
+        ({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": SPLUNK_TRACES_ENDPOINT + ".other"}, "custom"),
+        ({"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318/v1/traces"}, "custom"),
+        ({"OTEL_EXPORTER_OTLP_ENDPOINT": SPLUNK_TRACES_ENDPOINT}, "custom"),
+        ({"OTEL_CONFIG_FILE": "explicit.yaml"}, "yaml"),
+        (
+            {
+                "OTEL_CONFIG_FILE": "explicit.yaml",
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://127.0.0.1:4318/v1/traces",
+            },
+            "yaml",
+        ),
     ],
 )
-def test_package_smoke_passes_token_for_default_ingest_and_yaml(tmp_path, config_file, endpoint, token_expected):
+def test_package_smoke_scopes_token_to_splunk_ingest_and_yaml(tmp_path, overrides, receiver):
     python = tmp_path / "python"
     python.write_text(
         """#!/usr/bin/env bash
@@ -40,17 +50,18 @@ fi
         "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
         "SPLUNK_ACCESS_TOKEN": "dummy-token",
         "SPLUNK_REALM": "us1",
-        "OTEL_CONFIG_FILE": config_file,
+        "OTEL_CONFIG_FILE": "",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "",
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": endpoint,
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
+        **overrides,
     }
 
     output = subprocess.check_output(
         ["bash", str(SMOKE_DIR / "smoke-test-package.sh"), "--pypi", "2.15.0"], env=environment, text=True
     )
 
-    assert ("token present: yes\n" in output) == token_expected
-    assert ("traces in APM in us1" in output) == (not endpoint and not config_file)
+    assert ("token present: yes\n" in output) == (receiver != "custom")
+    assert ("traces in APM in us1" in output) == (receiver == "apm")
 
 
 @pytest.mark.parametrize(
