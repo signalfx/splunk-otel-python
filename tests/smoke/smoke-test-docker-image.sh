@@ -6,7 +6,7 @@ set -euo pipefail
 # Kubernetes OpenTelemetry Operator does. Run SQLite queries to generate spans.
 # By default, send the spans to Splunk Observability Cloud in SPLUNK_REALM (us1).
 # Set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to use a different receiver.
-# The test passes when the OTLP exporter reports a successful trace export.
+# The test checks the export result and requires the receiver to accept all spans.
 # With --secureapp, also check that the copied SecureApp package imports.
 
 usage() {

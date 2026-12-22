@@ -107,7 +107,7 @@ Use this process for stable releases such as `v3.4.5`:
     - confirm the Docker image publish job completes successfully
 14) Export `SPLUNK_ACCESS_TOKEN` and smoke test the published package version and
     image tag. The image script resolves the tag to a digest before pulling.
-    Both scripts check the installed version and require a successful trace export.
+    Both scripts check the installed version and that the receiver accepts all spans.
     ```
     release_version=3.4.5
     release_tag="v$release_version"
