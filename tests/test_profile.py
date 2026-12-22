@@ -10,12 +10,12 @@ from os.path import abspath, dirname
 
 import pytest
 from google.protobuf.json_format import MessageToDict
-from opentelemetry._logs import Logger
+from opentelemetry.logs import Logger
 from opentelemetry import baggage, trace
 from opentelemetry.context import attach, detach
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor, LogRecordExportResult
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor, LogRecordExportResult
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import (
     NonRecordingSpan,

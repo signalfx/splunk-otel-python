@@ -92,7 +92,7 @@ def test_environment_profile_logs_use_the_configured_endpoint(
         from threading import Event
         from time import sleep
         from opentelemetry import baggage, trace
-        from opentelemetry._logs import LogRecord, get_logger, get_logger_provider
+        from opentelemetry.logs import LogRecord, get_logger, get_logger_provider
         from opentelemetry.instrumentation.auto_instrumentation import initialize
         from splunk_otel import profile
 
@@ -211,12 +211,12 @@ def test_dedicated_profile_exporter_uses_sdk_log_configuration(
         import sys
         from time import sleep
         from types import SimpleNamespace
-        from opentelemetry._logs import LogRecord, get_logger, set_logger_provider
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.logs import LogRecord, get_logger, set_logger_provider
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
         from opentelemetry.sdk import _configuration
-        from opentelemetry.sdk._logs import LoggerProvider
-        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-        from opentelemetry.sdk._logs._internal import _LoggerConfig
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+        from opentelemetry.sdk.logs._internal import _LoggerConfig
         from splunk_otel.configurator import SplunkConfigurator
         from splunk_otel.distro import SplunkDistro
 
@@ -319,9 +319,9 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
     )
     script = dedent("""\
         from time import sleep
-        from opentelemetry._logs import get_logger, get_logger_provider
-        from opentelemetry.sdk._logs import LogRecordProcessor
-        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+        from opentelemetry.logs import get_logger, get_logger_provider
+        from opentelemetry.sdk.logs import LogRecordProcessor
+        from opentelemetry.sdk.logs.export import SimpleLogRecordProcessor
         from opentelemetry.sdk.util.instrumentation import InstrumentationScope
         from splunk_otel import profile
         from splunk_otel.configurator import SplunkConfigurator
@@ -347,7 +347,7 @@ def test_sdk_log_processors_can_redact_profiles_and_rename_scopes(logs_receiver)
             def force_flush(self, timeout_millis=30000):
                 return True
 
-            def shutdown(self):
+            def shutdown(self, timeout_millis=30_000):
                 assert timers and all(not timer.thread.is_alive() for timer in timers)
 
         SplunkDistro().configure()
@@ -404,9 +404,9 @@ def test_profile_export_with_custom_export_processor(logs_receiver, override, pr
     script = dedent("""\
         import sys
         from time import sleep
-        from opentelemetry._logs import get_logger
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+        from opentelemetry.logs import get_logger
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+        from opentelemetry.sdk.logs.export import SimpleLogRecordProcessor
         from splunk_otel.configurator import SplunkConfigurator
         from splunk_otel.distro import SplunkDistro
 
@@ -490,10 +490,10 @@ def test_http_profiling_override_uses_only_a_standard_session(logs_receiver, tra
         from types import SimpleNamespace
 
         from opentelemetry import trace
-        from opentelemetry._logs import get_logger, get_logger_provider
+        from opentelemetry.logs import get_logger, get_logger_provider
         from opentelemetry.exporter.http.transport._requests import RequestsHTTPTransport
         from opentelemetry.exporter.otlp.proto.http import _common
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk.trace import SynchronousMultiSpanProcessor
         from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -598,7 +598,7 @@ def test_manual_profiling_uses_application_logs_with_profile_endpoint_override(l
     script = dedent("""\
         import os
         from threading import Event
-        from opentelemetry._logs import get_logger_provider
+        from opentelemetry.logs import get_logger_provider
         from opentelemetry.instrumentation.auto_instrumentation import initialize
         from splunk_otel import profile
         from splunk_otel.env import Env

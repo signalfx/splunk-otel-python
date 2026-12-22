@@ -16,7 +16,7 @@ import threading
 from typing import TYPE_CHECKING, cast
 
 from opentelemetry import baggage, trace
-from opentelemetry._logs import Logger
+from opentelemetry.logs import Logger
 from opentelemetry.context import Context
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor

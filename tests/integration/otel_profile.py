@@ -8,7 +8,7 @@ APPLICATION_LOG = "application log"
 
 if __name__ == "__main__":
     from opentelemetry import baggage, trace
-    from opentelemetry._logs import LogRecord, get_logger
+    from opentelemetry.logs import LogRecord, get_logger
 
     get_logger("application").emit(LogRecord(body=APPLICATION_LOG))
     selected_context = baggage.set_baggage("splunk.trace.snapshot.volume", "highest")

@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
 
 from opentelemetry import trace
-from opentelemetry._logs import get_logger_provider
+from opentelemetry.logs import get_logger_provider
 from opentelemetry.instrumentation.propagators import set_global_response_propagator
 from opentelemetry.sdk._configuration import _OTelSDKConfigurator
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.environment_variables import OTEL_CONFIG_FILE
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider as SDKTracerProvider
@@ -164,7 +164,7 @@ def _configure_declarative(config_file: str, env: Env, /, **kwargs) -> None:
 
 def _configure_declarative_providers(config: OpenTelemetryConfiguration, resource: Resource) -> _DeclarativeProviders:
     from opentelemetry import metrics
-    from opentelemetry._logs import get_logger_provider, set_logger_provider
+    from opentelemetry.logs import get_logger_provider, set_logger_provider
     from opentelemetry.configuration._logger_provider import create_logger_provider
     from opentelemetry.configuration._meter_provider import create_meter_provider
     from opentelemetry.configuration._tracer_provider import create_tracer_provider

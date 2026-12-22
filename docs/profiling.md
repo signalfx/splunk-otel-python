@@ -60,7 +60,8 @@ classes apply to application logs.
 
 The dedicated profiling exporter supports standalone redaction processors
 registered through `log_record_processors`. These processors edit records and
-leave export to the profiling provider.
+leave export to the profiling provider. With OpenTelemetry 1.46, a custom log
+processor's `shutdown()` method must accept the `timeout_millis` keyword argument.
 
 The distro logs a diagnostic and skips automatic profiling through the
 endpoint override when the SDK uses a custom `export_log_record_processor`

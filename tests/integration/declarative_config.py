@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 
-from opentelemetry import _logs, metrics, trace
+from opentelemetry import logs, metrics, trace
 from opentelemetry.propagate import get_global_textmap
 
 from lib import project_path
@@ -28,7 +28,7 @@ if __name__ == "__main__":
 
     trace.get_tracer_provider().force_flush()
     metrics.get_meter_provider().force_flush()
-    _logs.get_logger_provider().force_flush()
+    logs.get_logger_provider().force_flush()
     print(type(get_global_textmap()).__name__)  # noqa: T201
     print(f"response-propagator={type(get_global_response_propagator()).__name__}")  # noqa: T201
 

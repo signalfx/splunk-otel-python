@@ -14,10 +14,10 @@ from collections.abc import Callable
 
 import opentelemetry.context
 import wrapt
-from opentelemetry._logs import Logger, LogRecord, SeverityNumber, get_logger
-from opentelemetry._logs import LoggerProvider as _LoggerProvider
+from opentelemetry.logs import Logger, LogRecord, SeverityNumber, get_logger
+from opentelemetry.logs import LoggerProvider as _LoggerProvider
 from opentelemetry.context import Context
-from opentelemetry.sdk._logs import ReadWriteLogRecord
+from opentelemetry.sdk.logs import ReadWriteLogRecord
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.trace import (
     NonRecordingSpan,

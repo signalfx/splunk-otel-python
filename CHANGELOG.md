@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 2.15.0
+
+### Important for SecureApp users — Upgrade both packages together to avoid breaking auto-instrumentation
+
+If you have SecureApp 26.11.0 installed, upgrading Splunk OTel Python alone to
+2.15.0 can leave that version of SecureApp installed. Its startup hook fails
+with OpenTelemetry 1.46.2 before OpenTelemetry loads its auto-instrumentations.
+The application can still start, and `pip check` can still pass.
+
+Upgrade both packages with the `[secureapp]` extra.
+
+```bash
+python -m pip install --upgrade 'splunk-opentelemetry[secureapp]==2.15.0'
+python -m pip check
+```
+
+For compatibility details, see [Upgrade with SecureApp](docs/secureapp.md#upgrade-with-secureapp).
+
+### Changes
+
+- Upgrade OpenTelemetry dependencies to [1.46.2](https://github.com/open-telemetry/opentelemetry-python/releases/tag/v1.46.2) / [0.67b2](https://github.com/open-telemetry/opentelemetry-python-contrib/releases/tag/v0.67b2).
+- Support OpAMP with declarative configuration and report effective settings as YAML.
+- Report which profilers started and their sampling intervals in the first environment-based OpAMP report.
+- Reject zero and negative profiler sampling intervals and contain profiler errors so application code can continue.
+- Use `SPLUNK_PROFILER_LOGS_ENDPOINT` to send profiles from automatic profiling through a separate, supported OTLP exporter. OpAMP reports the profiling and application logs endpoints separately.
+- Custom log processors must accept the `timeout_millis` keyword argument in `shutdown()` with OpenTelemetry 1.46.
+- Upgrade Cisco SecureApp to 26.12.0.
+- Require grpcio 1.86.1 and urllib3 2.8.1 or later in operator images to fix CVE-2026-149818 and CVE-2026-141412 through CVE-2026-141415.
+
 ## 2.14.0 - 2026-11-16
 - Upgrade OpenTelemetry dependencies to [1.45.2](https://github.com/open-telemetry/opentelemetry-python/releases/tag/v1.45.2) / [0.66b2](https://github.com/open-telemetry/opentelemetry-python-contrib/releases/tag/v0.66b2)
 - Upgrade the OpAMP client to 0.6b0

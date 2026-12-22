@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 import yaml
-from opentelemetry.sdk._logs.export import (
+from opentelemetry.sdk.logs.export import (
     BatchLogRecordProcessor,
     SimpleLogRecordProcessor,
 )
@@ -30,7 +30,7 @@ from splunk_otel.opamp import (
 
 if TYPE_CHECKING:
     from opentelemetry.configuration.models import OpenTelemetryConfiguration
-    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk.logs import LoggerProvider
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider

@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 from opentelemetry import trace
-from opentelemetry._logs import NoOpLoggerProvider
+from opentelemetry.logs import NoOpLoggerProvider
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
 from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.trace import TracerProvider

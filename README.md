@@ -134,8 +134,10 @@ The Splunk Distribution of OpenTelemetry Python provides OpAMP support. When ena
 configured endpoint and reports the Python agent's status and settings. Agents connected to Splunk Observability Cloud
 appear on the Fleet Management page.
 
-Set `SPLUNK_OPAMP_ENABLED=true` to enable OpAMP. The default OpAMP endpoint is a local Splunk OpenTelemetry Collector.
-See [OpAMP](docs/opamp.md) for setup, configuration, and limits.
+Enable OpAMP with `SPLUNK_OPAMP_ENABLED=true` for environment-based configuration
+or with `opamp/development` in your declarative YAML file. Both use a local Splunk
+OpenTelemetry Collector by default. See [OpAMP](docs/opamp.md) for setup and
+configuration.
 
 ## License
 

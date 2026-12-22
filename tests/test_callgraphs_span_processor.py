@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from opentelemetry import baggage, trace
-from opentelemetry._logs import NoOpLoggerProvider
+from opentelemetry.logs import NoOpLoggerProvider
 from opentelemetry.context import Context
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Span, TracerProvider
@@ -263,7 +263,7 @@ def test_pause_error_logging_can_start_a_selected_span():
     script = dedent("""
         import logging
         from opentelemetry import baggage
-        from opentelemetry._logs import NoOpLoggerProvider
+        from opentelemetry.logs import NoOpLoggerProvider
         from opentelemetry.context import Context
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider

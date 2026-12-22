@@ -15,7 +15,7 @@ import sys
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from opentelemetry import _logs, metrics, trace
+from opentelemetry import logs, metrics, trace
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
     ExportLogsServiceResponse,
@@ -115,7 +115,7 @@ def main():
     for provider in (
         trace.get_tracer_provider(),
         metrics.get_meter_provider(),
-        _logs.get_logger_provider(),
+        logs.get_logger_provider(),
     ):
         assert provider.force_flush() is not False
 
@@ -157,7 +157,7 @@ def main():
     )
     assert child.returncode == 0, child.stderr
     assert "Traceback" not in child.stderr, child.stderr
-    for provider in (trace.get_tracer_provider(), metrics.get_meter_provider(), _logs.get_logger_provider()):
+    for provider in (trace.get_tracer_provider(), metrics.get_meter_provider(), logs.get_logger_provider()):
         provider.shutdown()
     server.stop(0).wait()
     http_server.shutdown()
