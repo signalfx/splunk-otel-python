@@ -4,36 +4,31 @@ set -euo pipefail
 # Smoke test for the splunk-opentelemetry Python package.
 # Installs the package (local checkout or PyPI) and sends spans to Splunk O11y to
 # verify end-to-end instrumentation works. Run this before a release (local) or
-# after a release (--pypi) to validate the published package.
+# after a release (--pypi VERSION) to validate the published package.
 #
 # Usage:
 #   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh          # local checkout
-#   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh --pypi   # PyPI package
+#   SPLUNK_ACCESS_TOKEN=<token> ./tests/smoke/smoke-test-package.sh --pypi 3.4.5
+
+INSTALL_TARGET=.
+if [[ $# -ne 0 ]]; then
+    version_pattern='^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)(0|[1-9][0-9]*))?$'
+    if [[ $# -ne 2 || $1 != --pypi || ! ${2:-} =~ $version_pattern ]]; then
+        echo "Usage: $0 [--pypi VERSION]" >&2
+        exit 2
+    fi
+    INSTALL_TARGET="splunk-opentelemetry==$2"
+fi
 
 : "${SPLUNK_ACCESS_TOKEN:?must be set}"
-
-USE_PYPI=false
-for arg in "$@"; do
-    [ "$arg" = "--pypi" ] && USE_PYPI=true
-done
-
 SMOKE_VENV=/tmp/smoke-venv
 
-if [ "$USE_PYPI" = "true" ]; then
-    echo "==> Installing from PyPI..."
-else
-    echo "==> Installing from local checkout..."
-fi
-
+echo "==> Installing $INSTALL_TARGET"
 rm -rf "$SMOKE_VENV"
 python -m venv "$SMOKE_VENV"
-if [ "$USE_PYPI" = "true" ]; then
-    "$SMOKE_VENV/bin/pip" install --quiet splunk-opentelemetry
-else
-    "$SMOKE_VENV/bin/pip" install --quiet .
-fi
+"$SMOKE_VENV/bin/pip" install --quiet "$INSTALL_TARGET"
 
-if [ "$USE_PYPI" = "true" ]; then
+if [[ "$INSTALL_TARGET" != . ]]; then
     echo "splunk-opentelemetry $("$SMOKE_VENV/bin/pip" show splunk-opentelemetry | grep ^Version | cut -d' ' -f2)"
 fi
 
