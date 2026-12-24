@@ -22,6 +22,12 @@ build-job:
   stage: build
   script:
     - pip install hatch
+    - package_version=$(hatch version)
+    - |
+      if [ "$CI_COMMIT_TAG" != "v$package_version" ]; then
+        printf 'Expected release tag v%s, got %s.\n' "$package_version" "$CI_COMMIT_TAG" >&2
+        exit 1
+      fi
     - hatch build
     - sha256sum dist/* > dist/checksums.txt
   artifacts:
