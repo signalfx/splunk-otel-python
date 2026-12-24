@@ -4,7 +4,7 @@ This directory contains a Dockerfile and an `example-instrumentation.yaml` file 
 Docker init container that can be used to auto-instrument your Python app via the Kubernetes
 [OTel Operator](https://github.com/open-telemetry/opentelemetry-operator).
 
-The standard and SecureApp init images support CPython 3.10–3.14 on glibc-based
+The standard and SecureApp init images support CPython 3.10–3.15 on glibc-based
 Linux for AMD64 and ARM64. Each image tag includes dependencies for all supported
 Python minor versions. See [auto-instrumentation images](../docs/auto-instrumentation-images.md)
 for image tags, packaging, limitations, and build and test instructions.

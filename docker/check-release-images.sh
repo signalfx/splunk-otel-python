@@ -34,7 +34,7 @@ requirements.write_text("\n".join(lines) + "\n")
 PY
 
 # Build the standard and SecureApp images for AMD64 and ARM64.
-# Each image includes packages for Python 3.10 through 3.14.
+# Each image includes packages for Python 3.10 through 3.15.
 # Download dependencies again to check that pip can install all required versions.
 # CI runs the image compatibility tests separately.
 docker buildx build --pull --no-cache --platform linux/amd64,linux/arm64 \

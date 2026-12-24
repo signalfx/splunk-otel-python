@@ -8,6 +8,9 @@ import tempfile
 import uuid
 
 
+PYTHON_VERSIONS = ("3.10", "3.11", "3.12", "3.13", "3.14", "3.15")
+
+
 def docker(*args):
     subprocess.run(["docker", *args], check=True)
 
@@ -51,7 +54,7 @@ def main():
     parser.add_argument(
         "--python-version",
         action="append",
-        choices=("3.10", "3.11", "3.12", "3.13", "3.14"),
+        choices=PYTHON_VERSIONS,
     )
     parser.add_argument("--secureapp", action="store_true")
     args = parser.parse_args()
@@ -85,13 +88,7 @@ def main():
                 "-ec",
                 'size=$(du -sk /dest | cut -f1); echo "Payload: $size KiB"; test "$size" -lt 204800',
             )
-            for version in args.python_version or (
-                "3.10",
-                "3.11",
-                "3.12",
-                "3.13",
-                "3.14",
-            ):
+            for version in args.python_version or PYTHON_VERSIONS:
                 for mode in ("environment", "declarative"):
                     for protocol in ("grpc", "http/protobuf"):
                         print(  # noqa: T201
