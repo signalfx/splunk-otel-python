@@ -1,4 +1,4 @@
-splunk-opentelemetry==2.15.0
+splunk-opentelemetry==2.16.0
 opentelemetry-instrumentation-aio-pika==0.67b2
 opentelemetry-instrumentation-aiohttp-client==0.67b2
 opentelemetry-instrumentation-aiohttp-server==0.67b2
