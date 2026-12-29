@@ -104,8 +104,10 @@ Use this process for stable releases such as `v3.4.5`:
     - wait for the build and checksum signing jobs to complete successfully
     - run the manual deploy job to publish the package to PyPI
     - confirm the Docker image publish job completes successfully
-14) Export `SPLUNK_ACCESS_TOKEN` and smoke test the published package version
-    and image tags.
+14) Export `SPLUNK_ACCESS_TOKEN` and smoke test the published package and images.
+    When the release adds support for a Python version, run the package smoke
+    test in a shell where `python` uses that version. Add
+    `--python-version <version>` to each image smoke test command.
     ```
     release_version=3.4.5
     release_tag="v$release_version"
