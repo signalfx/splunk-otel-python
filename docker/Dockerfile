@@ -35,12 +35,20 @@ ARG VERIFY_SECUREAPP=false
 COPY . .
 RUN ./install.sh
 
+FROM python:3.15-slim-bookworm AS py315
+WORKDIR /operator-build
+ARG REQUIREMENTS_FILE=requirements.txt
+ARG VERIFY_SECUREAPP=false
+COPY . .
+RUN ./install.sh
+
 FROM py310 AS assemble
 COPY --from=py310 /operator-build/workspace /autoinstrumentation/python3.10
 COPY --from=py311 /operator-build/workspace /autoinstrumentation/python3.11
 COPY --from=py312 /operator-build/workspace /autoinstrumentation/python3.12
 COPY --from=py313 /operator-build/workspace /autoinstrumentation/python3.13
 COPY --from=py314 /operator-build/workspace /autoinstrumentation/python3.14
+COPY --from=py315 /operator-build/workspace /autoinstrumentation/python3.15
 COPY deduplicate.py /operator-build/deduplicate.py
 RUN python /operator-build/deduplicate.py /autoinstrumentation
 

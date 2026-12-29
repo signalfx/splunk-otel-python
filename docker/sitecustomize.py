@@ -11,7 +11,7 @@ def _initialize():
     root = startup_dir.parents[2]
     packages = root / f"python{sys.version_info.major}.{sys.version_info.minor}"
     if sys.implementation.name != "cpython" or sysconfig.get_config_var("Py_GIL_DISABLED") or not packages.is_dir():
-        message = "The Splunk init image requires CPython 3.10-3.14 with the GIL enabled"
+        message = "The Splunk init image requires CPython 3.10-3.15 with the GIL enabled"
         raise RuntimeError(message)
 
     sys.path.insert(0, str(packages))

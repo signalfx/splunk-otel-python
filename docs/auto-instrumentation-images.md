@@ -11,7 +11,7 @@ that matches the machine running the pod.
 
 ## Python compatibility
 
-Both variants support **CPython 3.10–3.14** on glibc-based Linux. Each image
+Both variants support **CPython 3.10–3.15** on glibc-based Linux. Each image
 includes dependencies for all supported Python minor versions.
 
 Each supported Python version has its own dependency directory. Identical files

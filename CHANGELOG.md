@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.16.0
+
+- Add CPython 3.15 support to the Python package and the standard and SecureApp auto-instrumentation images.
+
 ## 2.15.0
 
 ### Important for SecureApp users — Upgrade both packages together to avoid breaking auto-instrumentation

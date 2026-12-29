@@ -33,7 +33,7 @@ variant:
 quay.io/signalfx/splunk-otel-instrumentation-python:<tag>-secureapp
 ```
 
-The SecureApp image supports CPython 3.10–3.14 on glibc-based Linux. It selects
+The SecureApp image supports CPython 3.10–3.15 on glibc-based Linux. It selects
 the bundled dependencies for the application's Python minor version at startup.
 The application container CPU architecture must match the image architecture
 (AMD64 or ARM64). See the [image documentation](auto-instrumentation-images.md) for
